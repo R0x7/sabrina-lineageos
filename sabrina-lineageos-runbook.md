@@ -2,8 +2,25 @@
 
 Target device: **Chromecast with Google TV 4K (sabrina) ONLY** — not the HD. (Retail model code **GZNRL** = the 4K.)
 Target stock build: **UTTC.250917.004**, security patch **2025-10-01**.
-Status: experimental, one-device test build. SELinux permissive. DRM/Cast/HDR untested.
+Status: experimental, one-device build. SELinux enforcing since 2026-12-06 (Phase 9); apps still signed with
+public test-keys. DRM/Cast/HDR untested.
 Treat this Chromecast as expendable.
+
+## Current state (as of the last dated entry below, 2026-12-08 — update this block with every flash)
+- **On the device:** the 2026-12-08 07:55 speed build (Phase 11) — enforcing, no watchdog, `SabrinaHome` home
+  screen, `schedutil` with a 1.5 GHz floor. super `0a1ca7ab…cccc86ba`, boot `6a3f0edc…`, vbmeta `1eadc61a…635ce66a`.
+- **Kept sets** in `~/sabrina-images/` (`SET=<dir> bash images/05-flash.sh update --authorized`, no wipe):
+  `rom-speed-performance-20261208/`, `rom-sabrinahome-20261207-7/`, `rom-enforcing-googletvhome-20261206/`,
+  `rom-permissive-watchdog-20261206/`. Stock rollback set: `stock/` (`05-flash.sh restore`, wipes).
+- **Changed in this repo 2026-12-14 — NOT run in WSL, NOT built, NOT flashed:**
+  - `images/02-boot.sh` now defaults to enforcing (`SELINUX=permissive` gives the old default).
+  - `images/05-flash.sh update` refuses the stock set (stock ↔ ROM needs the wipe that `restore` does).
+  - `kernel/03-prepare.sh` fetches clang and pahole by commit instead of branch name, and checks their versions.
+  - Launcher: a failed photo download is retried after 10 s (was 60 s — the black minute after boot); weather
+    that could not be renewed for 2 h is blanked, and its age now counts time asleep; the side margin is kept
+    when moving back to the first card. Compiles against the Android 15 SDK; never run on the device.
+- **Open:** AVB key copy on separate media; own release keys (needs `fastboot -w`); Pi-hole rules re-check
+  (see Status); untested: HDMI audio, DRM, sleep/wake, heat during long 4K/HDR playback.
 
 **Purpose: learning project — building the OS is the goal.** This is NOT required to use Jellyfin
 (the Jellyfin Android TV app runs fine on stock). So keep a backup streamer, or Jellyfin-on-stock,
@@ -35,7 +52,7 @@ part for last — get fluent with `lunch`/`m` first.
 ## Machine split (decided)
 - **Build** → WSL2 on the PC (persistent, on SSD)
 - **Unlock** → PC booted from an Ubuntu LTS live USB (native Linux + powered USB-C port)
-- **Flash** → back in Windows (`fastboot` runs natively)
+- **Flash** → WSL, device forwarded by usbipd-win (changed 2026-12-05, see Phase 8; first planned from Windows)
 - Old 2014 laptop: not used (no USB-C port)
 
 Build and unlock are independent; do them in any order. Only hard rule: **unlock before flash**.
@@ -181,7 +198,7 @@ order from WSL; output in `~/sabrina-images/`.
 - NOT known: BUILDING.md says vendor also got "sepolicy adjustments" — no published script shows what. Stock
   vendor sepolicy is unchanged here; under permissive that should only matter if the policy fails to compile.
 
-## Phase 8 — Install (Windows fastboot)
+## Phase 8 — Install (fastboot in WSL via usbipd-win)
 NOTE (2026-12-05): INSTALL.md says Windows fastboot was unreliable for the author; their tested setup was Linux
 `fastboot` in WSL with the device forwarded by usbipd-win. So flashing is planned from **WSL**, not Windows:
 `fastboot`/`adb` are built from the tree (`~/android16/out/host/linux-x86/bin/`, via `TARGETS='fastboot adb' ~/sabrina-build.sh`).
@@ -405,29 +422,16 @@ Decided 2026-12-07: write our own launcher and have it **replace** Google TV hom
   D-pad moves the selection, OK opens Settings, Home returns. Not yet tried with the real remote.
   Flashed set = `rom/`: super `36017dbc…61fc2c7`, boot `6a3f0edc…` (unchanged), vbmeta `aa3b7328…38ce30`.
   Logs: `~/sabrina-images/update-sabrinahome-20261207{,-2}.log`.
-- **Seventh flash 21:58** (superseded 2026-12-08 by the speed build, Phase 11; kept as its rollback set). On top of the sixth:
-  - Clock moved to the top left and enlarged (40 sp); the gear is alone at the top right.
-  - **Weather line under the clock** ("55°F · Clear · Pasadena"): one request to `https://wttr.in` (free, no
-    account), which locates the device by its internet address and picks °F/°C by country. Fetched on the
-    launcher's once-a-minute photo tick: kept 30 min after a good answer, retried a minute later after a
-    failure. To pin a city, name it before the `?` in `WEATHER_URL`.
-  Checked over adb: boots in 48 s, enforcing, zero crashes; clock, weather and gear as described (screenshot).
-  The outline came up Green — set by the user with the remote, so the real remote works on the menu and the
-  choice survived the flash.
-  Flashed set = `rom/`: super `de596064…3bc43df`, boot `6a3f0edc…` (unchanged), vbmeta `aba0dbc0…1ed011e`.
-  Log: `~/sabrina-images/update-sabrinahome-20261207-7.log`.
-- Sixth flash 21:21 (superseded). On top of the fifth:
-  - Card highlights: every card has a faint outline; the focused one has a ring plus a soft glow.
-  - **Outline is configurable** from the gear menu's last two rows (each OK steps to the next choice, cards
-    update at once, remembered in the `opened` preferences): colour White/Blue/Purple/Red/Green/Gold, width
-    Thin/Medium/Thick/Off. Lists are the `COLORS`/`WIDTHS` constants in `HomeActivity.java`.
-  - Gear menu is now a fixed list of direct shortcuts (the `MENU` constant): Network & Internet, Display &
-    Sound, Apps, Pair remote or accessory, Screensaver, Date & Time, Accessibility, All settings. Each target was
-    resolved on the device first. **No Storage shortcut on purpose — that page holds factory reset.**
-  Checked over adb: boots in 42 s, enforcing, zero crashes; glow visible; Blue + Thick applied and then put
-  back to White + Thin; "Display & Sound" opened from the menu. Screenshots: `launcher/screenshot-*.png`.
-  Flashed set = `rom/`: super `4b7e5b98…5fc5df28`, boot `6a3f0edc…` (unchanged), vbmeta `c8e254bc…7923c20`.
-  Log: `~/sabrina-images/update-sabrinahome-20261207-6.log`.
+- Third flash 20:34 (superseded) added: no duplicate "Settings" tile (settings entries
+  already in the app list are skipped); Back on home does nothing (was: closed and recreated the screen);
+  **rotating background photo** — a random 1920×1080 photo from `https://picsum.photos` (user's choice of
+  source; free, no account) every 60 s with a 1.5 s cross-fade, dimmed 50 % behind the tiles, fetched only while
+  home is showing; if a photo can't be loaded the background is pure black (user's request, for OLED).
+  The app now holds `INTERNET`. URL and interval are the two constants at the top of `HomeActivity.java`.
+  Checked on the device: boots in 48 s, enforcing, zero crashes; grid shows Play Store, Settings, Network;
+  Back keeps the same activity; photo shown and a different one a minute later (screenshots). ~67 MB PSS.
+  Flashed set = `rom/`: super `41029573…baaf63f`, boot `6a3f0edc…` (unchanged), vbmeta `10101e1e…4538b6`.
+  Log: `~/sabrina-images/update-sabrinahome-20261207-3.log`.
 - Fifth flash 21:04 (superseded; redesign). Fourth (20:51) was the same thing halfway:
   centred row + recent-first order, Settings still shown as cards. Now, all in `HomeActivity.java`:
   - Middle of the screen: one horizontal row of rounded 16:9 app cards (scrolls sideways when it outgrows the
@@ -445,19 +449,32 @@ Decided 2026-12-07: write our own launcher and have it **replace** Google TV hom
   Flashed set = `rom/`: super `aa7b9231…e1521701`, boot `6a3f0edc…` (unchanged), vbmeta `bcc11d30…74bc5c65`.
   Logs: `~/sabrina-images/update-sabrinahome-20261207-{4,5}.log`.
   The user has OK'd flashing launcher changes without asking each time **for the 2026-12-07 session only**.
+- Sixth flash 21:21 (superseded). On top of the fifth:
+  - Card highlights: every card has a faint outline; the focused one has a ring plus a soft glow.
+  - **Outline is configurable** from the gear menu's last two rows (each OK steps to the next choice, cards
+    update at once, remembered in the `opened` preferences): colour White/Blue/Purple/Red/Green/Gold, width
+    Thin/Medium/Thick/Off. Lists are the `COLORS`/`WIDTHS` constants in `HomeActivity.java`.
+  - Gear menu is now a fixed list of direct shortcuts (the `MENU` constant): Network & Internet, Display &
+    Sound, Apps, Pair remote or accessory, Screensaver, Date & Time, Accessibility, All settings. Each target was
+    resolved on the device first. **No Storage shortcut on purpose — that page holds factory reset.**
+  Checked over adb: boots in 42 s, enforcing, zero crashes; glow visible; Blue + Thick applied and then put
+  back to White + Thin; "Display & Sound" opened from the menu. Screenshots: `launcher/screenshot-*.png`.
+  Flashed set = `rom/`: super `4b7e5b98…5fc5df28`, boot `6a3f0edc…` (unchanged), vbmeta `c8e254bc…7923c20`.
+  Log: `~/sabrina-images/update-sabrinahome-20261207-6.log`.
+- **Seventh flash 21:58** (superseded 2026-12-08 by the speed build, Phase 11; kept as its rollback set). On top of the sixth:
+  - Clock moved to the top left and enlarged (40 sp); the gear is alone at the top right.
+  - **Weather line under the clock** ("55°F · Clear · Pasadena"): one request to `https://wttr.in` (free, no
+    account), which locates the device by its internet address and picks °F/°C by country. Fetched on the
+    launcher's once-a-minute photo tick: kept 30 min after a good answer, retried a minute later after a
+    failure. To pin a city, name it before the `?` in `WEATHER_URL`.
+  Checked over adb: boots in 48 s, enforcing, zero crashes; clock, weather and gear as described (screenshot).
+  The outline came up Green — set by the user with the remote, so the real remote works on the menu and the
+  choice survived the flash.
+  Flashed set = `rom/`: super `de596064…3bc43df`, boot `6a3f0edc…` (unchanged), vbmeta `aba0dbc0…1ed011e`.
+  Log: `~/sabrina-images/update-sabrinahome-20261207-7.log`.
 - The clock shows GMT: the device's time zone was never set (`persist.sys.timezone=GMT`). Set it in
   Settings → System → Date & time.
-- Third flash 20:34 (superseded) added: no duplicate "Settings" tile (settings entries
-  already in the app list are skipped); Back on home does nothing (was: closed and recreated the screen);
-  **rotating background photo** — a random 1920×1080 photo from `https://picsum.photos` (user's choice of
-  source; free, no account) every 60 s with a 1.5 s cross-fade, dimmed 50 % behind the tiles, fetched only while
-  home is showing; if a photo can't be loaded the background is pure black (user's request, for OLED).
-  The app now holds `INTERNET`. URL and interval are the two constants at the top of `HomeActivity.java`.
-  Checked on the device: boots in 48 s, enforcing, zero crashes; grid shows Play Store, Settings, Network;
-  Back keeps the same activity; photo shown and a different one a minute later (screenshots). ~67 MB PSS.
-  Flashed set = `rom/`: super `41029573…baaf63f`, boot `6a3f0edc…` (unchanged), vbmeta `10101e1e…4538b6`.
-  Log: `~/sabrina-images/update-sabrinahome-20261207-3.log`.
-- Known: for the first minute after a boot the background is black — the first photo request runs before
+- Known (fix in source 2026-12-14, not built yet — see Current state): for the first minute after a boot the background is black — the first photo request runs before
   Wi-Fi is up, and the next try is 60 s later. Photos are random, not curated like the screensaver's.
 - Only Play Store has a TV launcher entry in this build — YouTube (Tubesky) etc. show up once they do.
 - Previous build (enforcing, Google TV home) is kept at
@@ -525,7 +542,7 @@ shell-set device_config values were gone after the next reboot (Google's flag sy
 Looked at and rejected (audit, 2026-12-08): raising zram to 50 % (only if swap runs out again), `sys.use_fifo_ui`
 (starvation risk, unverified), rebuilding the system for armv8-a, compiling the launcher `speed` (23 KB of code),
 removing SecureElement/DSU, silencing Cast's log spam (not a speed change).
-Seen while testing, not changed: with the row scrolled, the first card sits against the left screen edge after
+Seen while testing, not changed (first one: fix in source 2026-12-14, not built yet): with the row scrolled, the first card sits against the left screen edge after
 moving back to it; system dialogs blur what is behind them (GPU cost only while a dialog is up).
 
 ---
@@ -605,5 +622,5 @@ The maintainer notes this exact source tree hasn't been through a full clean bui
       LineageOS `23.2-20261207-UNOFFICIAL-gsi_sabrina16`, Android 16, patch 2026-10-01, `user/test-keys`, Permissive.
       Only crashes: SetupWraith ×10 during setup, all the known Bluetooth `BluetoothHidHost.setPriority`
       one (KNOWN-ISSUES says "once"; here ten times, setup still finished).
-      adb note: the device lands on the elevated Windows adb server, not WSL; `scratchpad\adbtcp.ps1` (a tiny
-      adb-protocol client) was used to talk to it. That script lives in a temp folder and may be cleaned up.
+      adb note: the device lands on the elevated Windows adb server, not WSL; `bench\adbtcp.ps1` (a tiny
+      adb-protocol client, now kept in this project) was used to talk to it.

@@ -1,0 +1,5 @@
+# Keys, device dumps and images never belong in this repo (runbook: AVB key, env backup hold secrets/serial/MAC).
+*.pem
+*.pk8
+*.img
+*.zip

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Phase 6 step 6: would the 126 stock vendor modules load against our kernel?
+# Phase 6 step 6: would the 143 stock modules (126 in vendor + 17 in the boot ramdisk) load against our kernel?
 # A module loads only if (a) the kernel release string matches its vermagic and (b) every symbol it
 # imports has the same CRC in the kernel. Symbols exported by other stock modules are not our concern.
 #   05-check-abi.sh baseline|dmkey     exit 0 = all match

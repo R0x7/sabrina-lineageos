@@ -10,6 +10,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -51,10 +52,12 @@ public class HomeActivity extends Activity {
     // Each request returns a different random photo. The device contacts this outside site while home is showing.
     private static final String PHOTO_URL = "https://picsum.photos/1920/1080";
     private static final long PHOTO_INTERVAL_MS = 60_000;
+    private static final long PHOTO_RETRY_MS = 10_000; // after a failed download, e.g. Wi-Fi not up yet after a boot
     // Answers with one line, "place|temperature|conditions", for wherever the request comes from: the site
     // locates the device by its internet address. To fix the place, name it before the "?": .../Pasadena?format=...
     private static final String WEATHER_URL = "https://wttr.in/?format=%25l%7C%25t%7C%25C";
     private static final long WEATHER_INTERVAL_MS = 30 * 60_000;
+    private static final long WEATHER_STALE_MS = 2 * 60 * 60_000; // no fresh report for this long: show none
     private static final String LAUNCH_COUNT = "#count";
     private static final int WHITE_70 = 0xB3FFFFFF;
     private static final int GLOW = 8; // dp of glow around the focused card
@@ -91,8 +94,11 @@ public class HomeActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable nextPhoto = this::loadPhoto;
     private long lastPhoto = -PHOTO_INTERVAL_MS;
+    private boolean showing;    // between onResume and onPause
     private TextView weather;   // under the clock
-    private long weatherAt = -WEATHER_INTERVAL_MS; // when the report on screen was fetched
+    // When the report on screen was fetched. On the clock that keeps counting while the device sleeps
+    // (elapsedRealtime), so a report from before a night's sleep is not taken for a fresh one.
+    private long weatherAt = -WEATHER_INTERVAL_MS;
     private Drawable backdrop = new ColorDrawable(Color.BLACK);
 
     @Override
@@ -108,7 +114,15 @@ public class HomeActivity extends Activity {
         row.setPadding(dp(48), dp(24), dp(48), dp(24));
         row.setClipChildren(false);
         row.setClipToPadding(false);
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        HorizontalScrollView scroller = new HorizontalScrollView(this) {
+            // Scroll far enough to keep the side margin (row padding 48 + card margin 2) beside the focused
+            // card. Without this the first card stops against the screen edge when moving back to it.
+            @Override
+            protected int computeScrollDeltaToGetChildRectOnScreen(Rect rect) {
+                rect.inset(-dp(50), 0);
+                return super.computeScrollDeltaToGetChildRectOnScreen(rect);
+            }
+        };
         scroller.setFillViewport(true); // centres the row while it is narrower than the screen
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.addView(row);
@@ -194,6 +208,7 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        showing = true;
         // Re-read on every return home: picks up installed and removed apps without a package receiver.
         showApps();
         setMenuOpen(false);
@@ -238,6 +253,7 @@ public class HomeActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        showing = false;
         handler.removeCallbacks(nextPhoto);
     }
 
@@ -369,9 +385,11 @@ public class HomeActivity extends Activity {
     private void loadPhoto() {
         lastPhoto = SystemClock.uptimeMillis();
         handler.postDelayed(nextPhoto, PHOTO_INTERVAL_MS);
-        // The weather rides on this once-a-minute tick: a failed request is retried a minute later, a good
-        // report is kept for half an hour.
-        if (lastPhoto - weatherAt >= WEATHER_INTERVAL_MS) loadWeather();
+        // The weather rides on this tick: a failed request is retried on the next one, a good report is kept
+        // for half an hour, and one that could not be renewed for two hours is taken off the screen.
+        long age = SystemClock.elapsedRealtime() - weatherAt;
+        if (age >= WEATHER_INTERVAL_MS) loadWeather();
+        if (age >= WEATHER_STALE_MS) weather.setText("");
         new Thread(() -> {
             Bitmap photo = null;
             try (InputStream in = fetch(PHOTO_URL)) {
@@ -394,8 +412,15 @@ public class HomeActivity extends Activity {
                 // Offline or the site is down: photo stays null, try again next round.
             }
             // No photo: pure black, so an OLED screen stays fully dark.
-            Drawable next = photo != null ? new BitmapDrawable(getResources(), photo) : new ColorDrawable(Color.BLACK);
-            runOnUiThread(() -> show(next));
+            boolean failed = photo == null;
+            Drawable next = failed ? new ColorDrawable(Color.BLACK) : new BitmapDrawable(getResources(), photo);
+            runOnUiThread(() -> {
+                if (failed && showing) { // try again soon instead of a full interval later
+                    handler.removeCallbacks(nextPhoto);
+                    handler.postDelayed(nextPhoto, PHOTO_RETRY_MS);
+                }
+                if (!failed || !(backdrop instanceof ColorDrawable)) show(next); // black to black: nothing to fade
+            });
         }).start();
     }
 
@@ -408,7 +433,7 @@ public class HomeActivity extends Activity {
                 String text = parts[1].replace("+", "") + "  ·  " + parts[2] + "  ·  " + parts[0].split(",")[0];
                 runOnUiThread(() -> {
                     weather.setText(text);
-                    weatherAt = SystemClock.uptimeMillis();
+                    weatherAt = SystemClock.elapsedRealtime();
                 });
             } catch (IOException e) {
                 // Offline or the site is down: keep the last report; the next tick tries again.

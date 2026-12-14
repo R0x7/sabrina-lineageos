@@ -51,6 +51,13 @@ flash_set() {  # directory
   require_unlocked
 }
 
+# Stock <-> ROM always needs a wipe (brick rules), and `update` does not wipe.
+# Stock is recognised by its vbmeta, wherever the set was copied to.
+refuse_stock() {  # directory
+  local h; h=$(sha256sum < "$1/vbmeta.img" | cut -d' ' -f1) || die "cannot read $1/vbmeta.img"
+  ! grep -qs "^$h " "$img/stock/SHA256SUMS" || die "$1 is the STOCK set and update does not wipe — use restore"
+}
+
 wipe() {
   local out; out=$(f -w) || { echo "$out"; die "fastboot -w failed"; }
   echo "$out"; ! grep -q FAILED <<<"$out" || die "fastboot -w reported FAILED"
@@ -63,7 +70,7 @@ preflight
 [ "$auth" = --authorized ] || die "'$step' changes the device; re-run with --authorized once you mean it"
 case $step in
   install) flash_set "$img/rom";   wipe ;;
-  update)  flash_set "${SET:-$img/rom}" ;;
+  update)  refuse_stock "${SET:-$img/rom}"; flash_set "${SET:-$img/rom}" ;;
   restore) flash_set "$img/stock"; wipe ;;
   reboot)  f reboot; exit 0 ;;
   *) die "unknown step $step" ;;

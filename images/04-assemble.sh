@@ -28,7 +28,9 @@ avbtool erase_footer --image system.img
 avbtool add_hashtree_footer --image system.img --partition_name system --partition_size "$size" "${sign[@]}" "${props[@]}"
 [ "$(head -c "$fsbytes" system.img | sha256sum)" = "$before" ]
 # If boot.img asks for permissive, the init inside system must be the one that understands the request.
-if python3 -I "$tree/system/tools/mkbootimg/unpack_bootimg.py" --boot_img boot.img --out work-boot/check | grep -q 'sabrina.selinux=permissive'; then
+# (captured first: `cmd | grep -q` under pipefail can report "no match" when it matches, and skip this check)
+bootinfo=$(python3 -I "$tree/system/tools/mkbootimg/unpack_bootimg.py" --boot_img boot.img --out work-boot/check)
+if grep -q 'sabrina.selinux=permissive' <<<"$bootinfo"; then
   n=$(debugfs_static -R 'cat /system/bin/init' system.img 2>/dev/null | grep -a -c 'sabrina.selinux' || true)
   [ "$n" -ge 1 ] || { echo "boot.img requests permissive but system's init lacks the diagnostic patch" >&2; exit 1; }
   echo "init in system.img honours sabrina.selinux"

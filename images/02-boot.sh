@@ -1,8 +1,9 @@
 #!/bin/bash
 # Phase 7 step 2: boot.img = stock boot with (a) our DM_DEFAULT_KEY kernel, (b) a first-stage fstab without
-# the /product entry, (c) our AVB public key in the ramdisk, (d) the permissive switch on the cmdline.
+# the /product entry, (c) our AVB public key in the ramdisk. The cmdline stays stock's: SELinux enforcing.
 # Also creates the AVB key on first run and writes the edited fstab that 03-vendor.sh reuses.
-#   SELINUX=enforcing 02-boot.sh    -> leave the cmdline as stock (untested by the ROM author)
+#   SELINUX=permissive 02-boot.sh   -> add the permissive switch to the cmdline. Only works while system's
+#                                      init carries the ROM's diagnostic patch (04-assemble.sh checks).
 # Output: ~/sabrina-images/rom/boot.img
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -13,7 +14,7 @@ image=$HOME/sabrina-kernel/out/dmkey/arch/arm64/boot/Image
 certs=$HOME/.android-certs
 out=${OUT:-$HOME/sabrina-images/rom}   # OUT=... builds a trial boot image without touching the flashed set
 work=$out/work-boot
-selinux=${SELINUX:-permissive}
+selinux=${SELINUX:-enforcing}
 rm -rf "$work" && mkdir -p "$work" && cd "$work"
 
 # --- AVB key: yours, private, never in a repo. No passphrase (avbtool can't prompt for one). ---
