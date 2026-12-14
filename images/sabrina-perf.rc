@@ -1,0 +1,19 @@
+# Speed settings, added to the stock vendor image as /vendor/etc/init/sabrina-perf.rc by 03-vendor.sh.
+# Runs as vendor_init. /vendor/etc/init is parsed after the stock init.amlogic*.rc files, so on a shared
+# trigger these writes come after stock's and win.
+# To undo one setting, delete its line, re-run 03-vendor.sh + 04-assemble.sh and flash.
+
+on property:sys.boot_completed=1
+    # Stock has just selected schedutil (ramps with load). Two changes so it ramps faster without sitting at
+    # full voltage: idle at 1.5 GHz instead of 100 MHz - this SoC needs 0.83 V there against 0.76 V at the
+    # bottom and 1.0 V at 1.9 GHz - and reconsider the speed every 2 ms instead of every 10 ms.
+    # Fastest but warmest alternative: replace both lines with  .../policy0/scaling_governor performance
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 1500000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 2000
+    # Stock confines system_server, SurfaceFlinger and every foreground service to cores 0-1.
+    write /dev/cpuset/foreground/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+
+# Stock's media rc re-selects schedutil when a low-latency video session ends, which resets its tunables.
+on property:vendor.media.c2.vdec.game_low_latency=0
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 2000

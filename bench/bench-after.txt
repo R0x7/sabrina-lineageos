@@ -1,0 +1,15 @@
+﻿label                  after
+uptime                 174.35 404.73
+warm_youtube           119 ms  (119,120,118)
+warm_netflix           115 ms  (322,115,90)
+cold_settings          690 ms  (1294,690,555)
+home_after_settings    61 ms  (70,61,56)
+cold_youtube           777 ms  (823,752,777)
+home_after_youtube     77 ms  (77,100,70)
+cold_playstore         667 ms  (1120,667,665)
+home_after_playstore   83 ms  (93,81,83)
+cold_netflix           995 ms  (1178,995,985)
+home_after_netflix     67 ms  (68,67,64)
+jank_home              frames=53 janky=2 (3.77%) p50=22 p90=25 p95=26 p99=28
+jank_settings          frames=48 janky=1 (2.08%) p50=20 p90=20 p95=20 p99=24
+mem                    MemAvailable: 937124 kB SwapTotal: 495744 kB SwapFree: 200576 kB

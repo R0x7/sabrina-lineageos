@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.sabrina.home">
+
+    <!-- For the rotating background photos. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Lets the home screen see the apps it lists (package visibility, Android 11+). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_SETTINGS" />
+        </intent>
+    </queries>
+
+    <application
+        android:label="Home"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true">
+            <!-- Priority 2, like the Google launcher had: Google's setup app (SetupWraith) keeps a HOME
+                 "RecoveryActivity" at priority 1 that otherwise wins and crash-loops looking for that
+                 launcher. Its setup wizard (priority 4) still comes first on a fresh device. -->
+            <intent-filter android:priority="2">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

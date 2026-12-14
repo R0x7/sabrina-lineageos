@@ -1,0 +1,15 @@
+﻿label                  schedutil-floor
+uptime                 142.34 386.56
+warm_youtube           144 ms  (144,142,150)
+warm_netflix           124 ms  (400,124,101)
+cold_settings          697 ms  (1549,697,587)
+home_after_settings    79 ms  (79,82,73)
+cold_youtube           805 ms  (1210,748,805)
+home_after_youtube     86 ms  (86,82,104)
+cold_playstore         720 ms  (1072,681,720)
+home_after_playstore   98 ms  (99,98,85)
+cold_netflix           1029 ms  (1398,1029,991)
+home_after_netflix     70 ms  (81,70,67)
+jank_home              frames=55 janky=2 (3.64%) p50=22 p90=26 p95=28 p99=30
+jank_settings          frames=50 janky=1 (2.00%) p50=20 p90=20 p95=20 p99=25
+mem                    MemAvailable: 994956 kB SwapTotal: 495744 kB SwapFree: 212980 kB

@@ -1,0 +1,13 @@
+﻿label                  baseline
+uptime                 1918.11 6295.34
+cold_settings          767 ms  (1101,767,675)
+home_after_settings    142 ms  (142,148,136)
+cold_youtube           869 ms  (1417,837,869)
+home_after_youtube     142 ms  (173,142,130)
+cold_playstore         816 ms  (1268,774,816)
+home_after_playstore   129 ms  (137,129,124)
+cold_netflix           1105 ms  (1548,1105,1024)
+home_after_netflix     129 ms  (129,132,118)
+jank_home              frames=41 janky=2 (4.88%) p50=26 p90=36 p95=42 p99=57
+jank_settings          frames=57 janky=1 (1.75%) p50=19 p90=20 p95=20 p99=20
+mem                    MemAvailable: 893512 kB SwapTotal: 495744 kB SwapFree: 175868 kB

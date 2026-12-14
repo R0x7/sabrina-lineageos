@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// The home screen. Replaces SabrinaGoogleTVLauncher in PRODUCT_PACKAGES (lineage_gsi_sabrina16.mk).
+android_app {
+    name: "SabrinaHome",
+    srcs: ["src/**/*.java"],
+    sdk_version: "current",
+    product_specific: true,
+    // Only privileged apps keep an intent-filter priority above 0 (see AndroidManifest.xml).
+    // It requests no privileged permissions, so no allowlist file is needed.
+    privileged: true,
+    // Same list SabrinaGoogleTVLauncher carried: this must stay the only home app, and
+    // with three setup wizards Android recognises none and SetupWraith loses NETWORK_SETUP_WIZARD.
+    overrides: [
+        "TVLauncher", "TVLauncherNoGMS", "TVRecommendations",
+        "TVRecommendationsNoGMS", "Catapult", "TvSampleLeanbackLauncher",
+        "GoogleFeedback",
+        "TvProvision", "LineageSetupWizard",
+    ],
+}
