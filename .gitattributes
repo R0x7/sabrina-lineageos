@@ -1,0 +1,3 @@
+# scripts run from WSL via /mnt/c; CRLF would break them
+* text=auto eol=lf
+*.png binary
