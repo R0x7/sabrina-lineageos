@@ -74,6 +74,10 @@ The full log, with dates, checksums and every dead end, is the [runbook](sabrina
     policy still expected the test-key Bluetooth certificate; one more makefile line fixed it.
 12. **Power mode (2026-12-15).** Balanced / High / Low in the gear menu, switching the CPU governor through a small
     system app (`SabrinaPower`).
+13. **Lineage recovery (2026-12-15).** Replaces stock recovery, whose factory reset erases `env` and relocks the
+    bootloader. Stock recovery image + Lineage's recovery built from the tree + our kernel; trusts only our own
+    release key. RAM-booted first, then flashed to `recovery` alone and booted from there; the menu works with the
+    device button.
 
 ### Speed, before and after
 
@@ -112,7 +116,7 @@ regenerates them and checks its own output.
 | [sabrina-lineageos-runbook.md](sabrina-lineageos-runbook.md) | The full dated log of the project |
 | [tree-patches/](tree-patches) | Local source-tree changes, the script that regenerates them, the build script |
 | [kernel/](kernel) | Fetch, prepare, build and ABI-check the kernel (`01` to `05`) |
-| [images/](images) | Rollback set, `boot`, `vendor`, `super`/`vbmeta` assembly, guarded flashing, debug boot image |
+| [images/](images) | Rollback set, `boot`, `vendor`, `super`/`vbmeta` assembly, guarded flashing, debug boot image, recovery image |
 | [launcher/](launcher) | `SabrinaHome` and `SabrinaPower` source; `sync.sh` copies it into the tree |
 | [bench/](bench) | Speed benchmark, a minimal adb client for Windows, results |
 | [avc.py](avc.py) | Groups SELinux denials from logs into unique rules |
@@ -138,10 +142,13 @@ Paths are the ones the scripts expect, all in the WSL home folder. Run the scrip
 6. Build the kernel: `kernel/01-fetch.sh` to `kernel/05-check-abi.sh`, in order (`04` and `05` take `dmkey`).
 7. Assemble: `images/01-stock-rollback.sh` to `images/04-assemble.sh`, in order.
 8. Flash: `images/05-flash.sh preflight`, then `install --authorized` (wipes) or `update --authorized` (same keys, no wipe).
+9. Recovery: build its programs (the command is in the header of `images/07-recovery.sh`), run that script, try the
+   image with `fastboot boot`, then `images/05-flash.sh recovery --authorized`.
 
 ## Current state
 
-Running on the device: enforcing SELinux, own kernel, own home screen, own release keys, unlocked bootloader.
+Running on the device: enforcing SELinux, own kernel, own home screen, own release keys, Lineage recovery,
+unlocked bootloader.
 
 Not done or not tested:
 
@@ -149,7 +156,7 @@ Not done or not tested:
 - Temperature during long 4K playback.
 - APEX modules are still signed with AOSP test keys.
 - Upstream's extra stock apps and overlays are not in the build.
-- No recovery image is built or flashed; only `super`, `boot` and `vbmeta` are written.
+- A factory reset in the new recovery. That it spares `env` is read from code only, so the rule stays: never reset.
 
 ## Licence and disclaimer
 

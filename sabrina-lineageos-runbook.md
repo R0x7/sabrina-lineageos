@@ -603,6 +603,58 @@ moving back to it; system dialogs blur what is behind them (GPU cost only while 
 
 ---
 
+## Phase 12 — Lineage recovery (2026-12-15)
+**Why:** stock recovery is still on the device and its Factory data reset erases `env` (the unlock). Recipe is
+upstream's `scripts/pipeline/prepare_recovery_menu.py`, redone as `images/07-recovery.sh`.
+**BUILT 20:49, FLASHED 21:07** (`05-flash.sh recovery --authorized`, log `~/sabrina-images/recovery-flash-20261215.log`:
+preflight OK, checksum OK, `Writing 'recovery' OKAY`, still unlocked). Android afterwards: `boot_completed=1`,
+`flash.locked=0`, `release-keys`, Enforcing, SabrinaHome on top.
+**Flashed copy booted 21:12** (`bench/adbtcp.ps1 -Service 'reboot:recovery'`): back on USB as `18d1:d001` with adbd
+`unauthorized`, as in the RAM boot; left from its menu at the TV; Android up at 21:13 with
+`sys.boot.reason=reboot,userrequested,recovery` (what recovery's "Reboot system now" sets), `flash.locked=0`,
+Enforcing, SabrinaHome on top. From the PC this cannot tell Lineage's menu from stock's; the write log and the
+running adbd (stock's user recovery is not known to start one) say it is ours.
+`~/sabrina-images/recovery/recovery.img`, SHA-256
+`8fea7caf…616baa`, payload 23,492,608 of 25,165,824 bytes.
+**RAM boot 20:52 (`fastboot boot`, nothing written): it starts.** Route: `adb reboot bootloader` through the
+Windows adb server (`bench/adbtcp.ps1 -Service 'reboot:bootloader'`) → fastboot `18d1:4ee0` on bus `1-1`, already
+bound → `usbipd attach --wsl --busid 1-1` (no admin needed) → `05-flash.sh preflight` OK, `recovery` partition
+`0x1800000` → `fastboot boot` OKAY in 1 s. 25 s later the device was back on USB as `18d1:d001` (recovery's adb
+id; not bound in usbipd, so Windows has it) and the Windows adb server listed it as `unauthorized` — so the
+kernel, the stock USB modules, init and the new adbd all run. **User, at the TV: the menu shows and the device
+button moves through it.** The PC cannot drive it (adb stays `unauthorized` until enabled from the menu). Leave
+with "Reboot system now" or by pulling power (a RAM boot leaves nothing behind).
+- Programs: `TARGETS='recovery fastbootd adbd.recovery minadbd librecovery_ui_default init_second_stage.recovery
+  linker.recovery shell_and_utilities_recovery reboot.recovery ueventd.rc.recovery' bash tree-patches/sabrina-build.sh`
+  (5 min; output `out/target/product/generic/recovery/root`). The product makefile keeps
+  `PRODUCT_BUILD_RECOVERY_IMAGE := false`, so the image is assembled by hand.
+- Image = stock `recovery.img` (repacks byte-identical first) + those files laid over its ramdisk + the kernel taken
+  out of `rom/boot.img` + our AVB key. `recovery` is **not** one of the 8 images in `vbmeta`, so `super`, `boot`
+  and `vbmeta` are untouched. The 17 kernel modules in the recovery ramdisk are the same files as in the boot
+  ramdisk, so the kernel ABI check already covers them.
+- Checks the script makes on the finished image: stock plugin gone (`librecovery_ui_ext.so` 81 KB → 2.9 KB, no
+  `ChromecastDevice`); `ro.odm.fdr.extra_wipe_partitions=cri_data,env,param,tee` removed from `prop.default`; only
+  `systemcontrol_static` and `vendor_file_contexts` still name `by-name/env` (upstream's allowance);
+  `recovery.fstab` has no `env` line; dtb, `second`, `recovery_dtbo` and header values equal stock's.
+- **OTA key list: ours only.** The tree's own recovery list (`otacerts.recovery`) holds our release cert AND
+  LineageOS's official one (`lineage.x509.pem`). An official LineageOS sabrina zip would then install without a
+  prompt — exactly the "old bootloader = brick" case. The script puts the system image's `otacerts.zip` in instead
+  and stops if the result is not exactly our cert.
+- "Install anyway?" for unverified zips is on (upstream's `bootable_recovery` patch, already in the tree). It only
+  shows while the menu is visible and needs a Yes with the button. Never say Yes to a zip you did not make.
+- Kept from stock, never rebuilt: `charger`, `led_control_service`, `servicemanager`, `systemcontrol_static`,
+  `watchdogd`, the fastboot HAL, `sepolicy` and `recovery.fstab` (Android 14 files running beside Android 16 ones).
+- To try (writes nothing): `fastboot boot ~/sabrina-images/recovery/recovery.img`. The remote does not work in
+  recovery; move with the device button. Upstream saw one such RAM boot end in the bootloader; a retry worked.
+- To flash: `bash images/05-flash.sh recovery --authorized` — checks the partition is 25,165,824 bytes and the
+  image matches `SHA256SUMS`, writes `recovery` only, no wipe. Stock's is kept at `~/sabrina-kernel/stock/recovery.img`.
+- Button, as the user found it: it moves through the menu. Expected from AOSP's one-button rule (short press =
+  down, long press = select); which press selected was not reported.
+- Still true after flashing: **never choose Factory data reset**, here or in Settings. That `env` survives it is
+  read from code, by upstream and by the checks above; no real reset has been run.
+
+---
+
 ## BRICK-AVOIDANCE RULES (non-negotiable)
 - ❌ NEVER Factory Data Reset — Settings or recovery. Wipes `env`, relocks bootloader.
 - ❌ NEVER take/sideload an OTA. Relocks; a newer one adds a burn-mode password that kills the exploit permanently.

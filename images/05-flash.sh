@@ -1,18 +1,20 @@
 #!/bin/bash
 # Phase 8: guarded flashing, modelled on the ROM author's watchdog_trial.py.
-# Writes ONLY super, boot and vbmeta. Wipes ONLY with `fastboot -w`. Never touches bootloader or env.
+# Writes ONLY super, boot and vbmeta (and recovery, only when asked). Wipes ONLY with `fastboot -w`.
+# Never touches bootloader or env.
 #
 #   05-flash.sh preflight               read-only checks; run this first, every time
 #   05-flash.sh install --authorized    flash the ROM set, then fastboot -w        (stock -> ROM)
 #   05-flash.sh update  --authorized    flash the ROM set, NO wipe      (ROM -> newer build of the same ROM, same keys)
 #                                       SET=<dir> flashes another ROM set, e.g. a kept rollback copy
 #   05-flash.sh restore --authorized    flash the stock rollback set, then fastboot -w
+#   05-flash.sh recovery --authorized   flash ONLY recovery, from 07-recovery.sh; no wipe, ROM set untouched
 #   05-flash.sh reboot  --authorized    fastboot reboot
 #
 # The device must already be in the bootloader's fastboot (not fastbootd) and visible to WSL (usbipd).
 # Set SERIAL=... if more than one fastboot device is attached.
 set -euo pipefail
-step=${1:?usage: $0 preflight|install|update|restore|reboot [--authorized]}
+step=${1:?usage: $0 preflight|install|update|restore|recovery|reboot [--authorized]}
 auth=${2:-}
 fb=$HOME/android16/out/host/linux-x86/bin/fastboot
 img=$HOME/sabrina-images
@@ -51,6 +53,15 @@ flash_set() {  # directory
   require_unlocked
 }
 
+flash_recovery() {
+  local got out
+  got=$(hex "$(getvar partition-size:recovery)") || die "cannot read size of recovery"
+  [ "$got" -eq 25165824 ] || die "partition recovery is $got bytes, expected 25165824"
+  (cd "$img/recovery" && sha256sum -c SHA256SUMS) || die "recovery.img does not match SHA256SUMS; re-run 07-recovery.sh"
+  out=$(f flash recovery "$img/recovery/recovery.img") || { echo "$out"; die "flash recovery failed"; }
+  echo "$out"; ! grep -q FAILED <<<"$out" || die "flash recovery reported FAILED"
+}
+
 wipe() {
   local out; out=$(f -w) || { echo "$out"; die "fastboot -w failed"; }
   echo "$out"; ! grep -q FAILED <<<"$out" || die "fastboot -w reported FAILED"
@@ -65,6 +76,7 @@ case $step in
   install) flash_set "$img/rom";   wipe ;;
   update)  flash_set "${SET:-$img/rom}" ;;
   restore) flash_set "$img/stock"; wipe ;;
+  recovery) flash_recovery ;;
   reboot)  f reboot; exit 0 ;;
   *) die "unknown step $step" ;;
 esac
