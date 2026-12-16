@@ -40,7 +40,7 @@ None of upstream's files are copied here. To rebuild you need both repos.
 | Home screen | Google TV launcher | Own launcher, `SabrinaHome` |
 | Signing | Guide for `sign_target_files_apks` | Own keys set in the product makefile; APKs re-keyed, APEX modules still on AOSP test keys |
 | Speed | Stock vendor tuning | CPU, dexopt and governor changes, measured before and after |
-| Extra stock apps (Gboard, Google screensaver, TVAxel remote setup) | Added by image edits | Not added |
+| Extra stock apps | Gboard, Google screensaver, TVAxel remote setup, added by image edits | Gboard only, built in from the tree; own screensaver |
 
 ## What was done
 
@@ -78,6 +78,14 @@ The full log, with dates, checksums and every dead end, is the [runbook](sabrina
     bootloader. Stock recovery image + Lineage's recovery built from the tree + our kernel; trusts only our own
     release key. RAM-booted first, then flashed to `recovery` alone and booted from there; the menu works with the
     device button.
+14. **Home screen, round two (2026-12-15).** After a survey of other TV devices and launchers
+    ([reports/](reports/Android%20TV%20feature%20gap%20analysis.md)):
+    - Apps installed without a TV entry are listed; holding OK on a card opens its menu (favourite, move, hide,
+      App info, Force stop, Uninstall); order is favourites, then Android's own record of most recent use.
+    - The remote's YouTube and Netflix buttons open whichever app is chosen for each in that menu.
+    - Own screensaver ("Photos and clock") and a button beside the gear that starts the chosen screensaver.
+    - Gear menu: sleep timer, Restart, show hidden apps, back up and restore the home screen's settings.
+    - Stock Gboard for TV replaces the Leanback keyboard.
 
 ### Speed, before and after
 
@@ -102,6 +110,7 @@ regenerates them and checks its own output.
 | Patch | What it changes | Why |
 |---|---|---|
 | [device_google_sabrina16.patch](tree-patches/device_google_sabrina16.patch) | `SabrinaHome` + `SabrinaPower` instead of the Google TV launcher | Own home screen |
+| | `SabrinaGboard` (stock Gboard for TV from `proprietary/`) instead of `LeanbackIME` | Keyboard |
 | | `TvProvision` and `LineageSetupWizard` kept out of the image | Setup wizard crash loop |
 | | `bluetooth.core.gap.le.privacy.enabled=false` | Remote stopped reconnecting |
 | | Cortex-A55 CPU variant, `pm.dexopt.shared=speed`, `speed`-compiled system_server, low-RAM overlay, cached-process cap of 32 | Speed |
@@ -117,8 +126,8 @@ regenerates them and checks its own output.
 | [tree-patches/](tree-patches) | Local source-tree changes, the script that regenerates them, the build script |
 | [kernel/](kernel) | Fetch, prepare, build and ABI-check the kernel (`01` to `05`) |
 | [images/](images) | Rollback set, `boot`, `vendor`, `super`/`vbmeta` assembly, guarded flashing, debug boot image, recovery image |
-| [launcher/](launcher) | `SabrinaHome` and `SabrinaPower` source; `sync.sh` copies it into the tree |
-| [bench/](bench) | Speed benchmark, a minimal adb client for Windows, results |
+| [launcher/](launcher) | `SabrinaHome` (home screen, screensaver, remote buttons), `SabrinaPower`, and the framework overlay and permission list they need; `sync.sh` copies it into the tree |
+| [bench/](bench) | Speed benchmark, temperature logger for long playback, a minimal adb client for Windows, results |
 | [avc.py](avc.py) | Groups SELinux denials from logs into unique rules |
 | [make-live-usb.py](make-live-usb.py) | Writes a persistent Ubuntu live USB from Windows |
 
@@ -153,7 +162,9 @@ unlocked bootloader.
 Not done or not tested:
 
 - HDR, DRM video, Cast and audio formats.
-- Temperature during long 4K playback.
+- Voice: the Assistant button opens Google's voice search, but the device is not signed in to Google and the
+  remote's microphone has not been tried with a real press.
+- Temperature during long 4K playback. [bench/temp-log.ps1](bench/temp-log.ps1) is ready to log it; no run yet.
 - APEX modules are still signed with AOSP test keys.
 - Upstream's extra stock apps and overlays are not in the build.
 - A factory reset in the new recovery. That it spares `env` is read from code only, so the rule stays: never reset.

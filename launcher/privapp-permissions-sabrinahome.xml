@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Installed to /product/etc/permissions. Must name every privileged permission in AndroidManifest.xml:
+     this ROM enforces the list, and a privileged app asking for one that is missing here stops the boot. -->
+<permissions>
+    <privapp-permissions package="org.sabrina.home">
+        <permission name="android.permission.PACKAGE_USAGE_STATS" />
+        <permission name="android.permission.FORCE_STOP_PACKAGES" />
+        <permission name="android.permission.REBOOT" />
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    </privapp-permissions>
+</permissions>

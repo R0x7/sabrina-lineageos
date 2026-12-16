@@ -6,6 +6,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- For the battery levels of connected Bluetooth devices, beside the gear. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- For "Uninstall" in an app's menu; Android still asks before removing anything. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Privileged, so each of these four must also be in privapp-permissions-sabrinahome.xml (see there).
+         Order by Android's own record of use; "Force stop"; "Restart"; open an app from KeyReceiver. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+    <uses-permission android:name="android.permission.REBOOT" />
+    <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
 
     <!-- Lets the home screen see the apps it lists (package visibility, Android 11+). -->
     <queries>
@@ -16,6 +24,11 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_SETTINGS" />
+        </intent>
+        <!-- Apps made for phones, which have no TV entry. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
@@ -36,5 +49,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- The screensaver: chosen in Settings, and the default on a freshly wiped device
+             (overlay/res/values/config.xml). -->
+        <service android:name=".Screensaver" android:label="Photos and clock" android:exported="true"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <!-- The remote's app buttons. Not exported: only Android itself may send them. -->
+        <receiver android:name=".KeyReceiver" android:exported="false" />
     </application>
 </manifest>

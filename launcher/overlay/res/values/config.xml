@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The screensaver before one is chosen in Settings. Android copies this into its settings once, on the
+         first boot after a wipe; on a device already set up, choose "Photos and clock" in Settings instead. -->
+    <string name="config_dreamsDefaultComponent" translatable="false">org.sabrina.home/org.sabrina.home.Screensaver</string>
+</resources>

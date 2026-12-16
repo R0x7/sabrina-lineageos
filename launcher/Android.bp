@@ -6,8 +6,8 @@ android_app {
     sdk_version: "system_current", // BluetoothDevice.getBatteryLevel() is a system API
     product_specific: true,
     // Only privileged apps keep an intent-filter priority above 0 (see AndroidManifest.xml).
-    // It requests no privileged permissions, so no allowlist file is needed.
     privileged: true,
+    required: ["privapp-permissions-sabrinahome.xml", "SabrinaHomeOverlay"],
     // Same list SabrinaGoogleTVLauncher carried: this must stay the only home app, and
     // with three setup wizards Android recognises none and SetupWraith loses NETWORK_SETUP_WIZARD.
     overrides: [
@@ -18,7 +18,26 @@ android_app {
     ],
 }
 
-// Sets the power-mode property for the home screen's gear menu (see power/AndroidManifest.xml).
+// The privileged permissions SabrinaHome may hold.
+prebuilt_etc {
+    name: "privapp-permissions-sabrinahome.xml",
+    src: "privapp-permissions-sabrinahome.xml",
+    sub_dir: "permissions",
+    product_specific: true,
+}
+
+// Sends the remote's YouTube and Netflix buttons to SabrinaHome and makes its screensaver the default.
+// Same settings as TvFrameworkOverlay, which it outranks.
+runtime_resource_overlay {
+    name: "SabrinaHomeOverlay",
+    manifest: "overlay/AndroidManifest.xml",
+    resource_dirs: ["overlay/res"],
+    certificate: "platform",
+    product_specific: true,
+    sdk_version: "current",
+}
+
+// Sets the power-mode property and runs the sleep timer for the home screen's gear menu (see power/AndroidManifest.xml).
 android_app {
     name: "SabrinaPower",
     srcs: ["power/src/**/*.java"],

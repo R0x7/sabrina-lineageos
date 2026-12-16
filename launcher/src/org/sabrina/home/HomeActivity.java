@@ -2,6 +2,9 @@ package org.sabrina.home;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -11,24 +14,22 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ClipDrawable;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
-import android.graphics.drawable.TransitionDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,35 +37,49 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
+import org.json.JSONObject;
+
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URL;
-import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * The home screen. Middle: one row of app cards, most recently opened first, with the focused app's name
- * underneath. Top right: a gear that drops down the settings menu, with a battery icon for each connected
+ * The home screen. Middle: one row of app cards, favourites first and then most recently used, with the focused
+ * app's name underneath; holding OK on a card opens that app's menu. Top right: a gear that drops down the settings menu, with a battery icon for each connected
  * Bluetooth device beside it. Top left: the clock and weather. Behind: a rotating photo.
  */
 public class HomeActivity extends Activity {
-    // Each request returns a different random photo. The device contacts this outside site while home is showing.
-    private static final String PHOTO_URL = "https://picsum.photos/1920/1080";
-    private static final long PHOTO_INTERVAL_MS = 60_000;
+    static final long PHOTO_INTERVAL_MS = 60_000;
     // Answers with one line, "place|temperature|conditions", for wherever the request comes from: the site
     // locates the device by its internet address. To fix the place, name it before the "?": .../Pasadena?format=...
     private static final String WEATHER_URL = "https://wttr.in/?format=%25l%7C%25t%7C%25C";
     private static final long WEATHER_INTERVAL_MS = 30 * 60_000;
-    private static final String LAUNCH_COUNT = "#count";
+    // Kept in prefs as text, one card key per line: favourites in the order shown, and the hidden apps.
+    private static final String FAVOURITES = "#favourites";
+    private static final String HIDDEN = "#hidden";
+    private static final String SHOW_HIDDEN = "#showHidden";
+    private static final int[] SLEEP_MINUTES = {0, 30, 60, 90, 120};
+    // shortcut: the timer's end is known only to this process; if Android kills it the row says Off while the
+    // alarm in SabrinaPower still runs. Ask SabrinaPower for the time left if that ever shows up.
+    private static long sleepAt;    // SystemClock.elapsedRealtime() the sleep timer set here goes off; 0 = none
+    private static int sleepChoice; // index into SLEEP_MINUTES of the last choice
     private static final int WHITE_70 = 0xB3FFFFFF;
     private static final int GLOW = 8; // dp of glow around the focused card
     // Card outline, chosen in the gear menu. The first entry of each list is the default.
@@ -91,14 +106,21 @@ public class HomeActivity extends Activity {
         {"Screensaver & sleep", "com.android.tv.settings/.device.display.daydream.DaydreamActivity"},
         {"Date & Time", "android.settings.DATE_SETTINGS"},
         {"Accessibility", "android.settings.ACCESSIBILITY_SETTINGS"},
+        {null}, // a dividing line
         {"All settings", "android.settings.SETTINGS"},
     };
+
+    private interface Task { void run() throws Exception; }
 
     private LinearLayout row;   // the app cards
     private Map<String, View> cards = new HashMap<>(); // built cards by outline choice + app, reused on every return home
     private TextView title;     // name of the focused card
     private ImageView gear;     // opens the settings menu
+    private ImageView dream;    // left of the gear: starts the screensaver
     private LinearLayout menu;  // the drop-down under the gear
+    private TextView sleepItem, restartItem; // rows of it whose text changes
+    private LinearLayout appMenu; // one app's menu, opened by holding OK on its card
+    private String appMenuKey;    // that card's key
     private LinearLayout batteries; // left of the gear: one icon per connected Bluetooth device
     // The remote sleeps and reconnects on a key press: redraw the moment a level arrives or a device leaves.
     private final BroadcastReceiver batteryChanged = new BroadcastReceiver() {
@@ -107,16 +129,15 @@ public class HomeActivity extends Activity {
             showBatteries();
         }
     };
-    // Card key -> number of the launch that last opened it (higher = more recent).
-    // shortcut: only launches from this screen count; use UsageStatsManager (privileged) to also see apps opened by voice or cast
-    // The outline choices made in the gear menu are kept here too, under the OUTLINE_* keys.
+    // Every choice made on this screen, under the "#..." keys. Only whole numbers and text, so that the backup
+    // and restore() need no table of types. (Entries without "#" are launch counts from older versions, unused.)
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable nextPhoto = this::loadPhoto;
     private long lastPhoto = -PHOTO_INTERVAL_MS;
     private TextView weather;   // under the clock
     private long weatherAt = -WEATHER_INTERVAL_MS; // when the report on screen was fetched
-    private Drawable backdrop = new ColorDrawable(Color.BLACK);
+    private Backdrop backdrop;  // the photo behind everything
 
     @Override
     protected void onCreate(Bundle state) {
@@ -148,47 +169,25 @@ public class HomeActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
 
         // --- top right: the gear ---
-        gear = new ImageView(this);
-        gear.setId(View.generateViewId());
-        gear.setImageResource(R.drawable.ic_settings);
-        gear.setPadding(dp(8), dp(8), dp(8), dp(8));
-        gear.setFocusable(true);
-        GradientDrawable disc = new GradientDrawable();
-        disc.setShape(GradientDrawable.OVAL);
-        disc.setColor(Color.WHITE);
-        gear.setOnFocusChangeListener((v, focused) -> { // focused: dark gear on a white disc
-            gear.setBackground(focused ? disc : null);
-            gear.setColorFilter(focused ? Color.BLACK : Color.WHITE);
-        });
+        gear = iconButton(root, R.drawable.ic_settings, "Settings", 48);
         gear.setOnClickListener(v -> setMenuOpen(menu.getVisibility() != View.VISIBLE));
-        FrameLayout.LayoutParams gearSpot = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END);
-        gearSpot.setMargins(0, dp(27), dp(48), 0);
-        root.addView(gear, gearSpot);
+        // Starts whichever screensaver is chosen in Settings. Only the system may; SabrinaPower does it.
+        dream = iconButton(root, R.drawable.ic_screensaver, "Start screensaver", 48 + 40 + 8);
+        dream.setOnClickListener(v -> sendBroadcast(power().putExtra("dream", true)));
 
-        // --- left of the gear: a battery icon for each connected Bluetooth device ---
+        // --- left of the buttons: a battery icon for each connected Bluetooth device ---
         batteries = new LinearLayout(this);
         FrameLayout.LayoutParams batterySpot = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.TOP | Gravity.END);
-        batterySpot.setMargins(0, dp(27), dp(48 + 40 + 12), 0);
+        batterySpot.setMargins(0, dp(27), dp(48 + 40 + 8 + 40 + 12), 0);
         root.addView(batteries, batterySpot);
         // Reading the levels needs "Nearby devices". Android asks once, the first time home starts.
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT}, 0);
 
         // --- top left: clock with the weather under it ---
-        TextClock clock = new TextClock(this);
-        clock.setFormat12Hour("h:mm");
-        clock.setFormat24Hour("H:mm");
-        clock.setTextColor(Color.WHITE);
-        clock.setTextSize(40);
-        clock.setTypeface(LIGHT);
-        weather = new TextView(this);
-        weather.setTextColor(WHITE_70);
-        weather.setTextSize(16);
-        LinearLayout corner = new LinearLayout(this);
-        corner.setOrientation(LinearLayout.VERTICAL);
-        corner.addView(clock);
-        corner.addView(weather);
+        LinearLayout corner = clockAndWeather(this);
+        weather = (TextView) corner.getChildAt(1);
         FrameLayout.LayoutParams cornerSpot = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         cornerSpot.setMargins(dp(48), dp(18), 0, 0);
@@ -202,29 +201,63 @@ public class HomeActivity extends Activity {
         menu.setVisibility(View.GONE);
         FrameLayout.LayoutParams menuSpot = new FrameLayout.LayoutParams(
                 dp(260), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        menuSpot.setMargins(0, dp(27 + 40 + 8), dp(48), 0);
-        root.addView(menu, menuSpot);
+        menuSpot.setMargins(0, dp(27 + 40 + 8), dp(48), dp(27));
+        ScrollView menuScroll = new ScrollView(this); // the menu is taller than a 1080p screen
+        menuScroll.setFocusable(false); // or the empty box takes focus while the menu is hidden
+        menuScroll.addView(menu);
+        root.addView(menuScroll, menuSpot);
         for (String[] entry : MENU) {
-            if (entry == MENU[MENU.length - 1]) addMenuLine(); // sets "All settings" apart
+            if (entry[0] == null) { addMenuLine(); continue; }
             Intent intent = entry[1].contains("/")
                     ? new Intent().setComponent(ComponentName.unflattenFromString(entry[1])) : new Intent(entry[1]);
             TextView item = menuItem(entry[0]);
             item.setOnClickListener(v -> open(intent, entry[0]));
             menu.addView(item);
         }
+        sleepItem = action(menu, "", () -> {
+            sleepLabel(); // a timer that has run out counts as Off, so the next press is 30 minutes again
+            sleepChoice = (sleepChoice + 1) % SLEEP_MINUTES.length;
+            int minutes = SLEEP_MINUTES[sleepChoice];
+            sleepAt = minutes == 0 ? 0 : SystemClock.elapsedRealtime() + minutes * 60_000L;
+            sendBroadcast(power().putExtra("sleepIn", minutes));
+            sleepItem.setText(sleepLabel());
+        });
+        restartItem = action(menu, "", () -> { // two presses: it sits one row away from the sleep timer
+            if (restartItem.getTag() != null) getSystemService(PowerManager.class).reboot(null);
+            restartItem.setTag(true);
+            restartItem.setText("Restart  \u00b7  press again");
+        });
         addMenuLine();
         menu.addView(choice("Outline colour", OUTLINE_COLOR, COLOR_NAMES));
         menu.addView(choice("Outline width", OUTLINE_WIDTH, WIDTH_NAMES));
         menu.addView(choice("Power mode", POWER_MODE, POWER_NAMES));
         menu.addView(choice("Battery text", BATTERY_TEXT, ON_OFF));
+        menu.addView(choice("Hidden apps", SHOW_HIDDEN, new String[] {"Hidden", "Shown"}));
         sendPowerMode(); // the property does not survive a reboot; the choice kept in prefs does
+        addMenuLine();
+        // The file is outside the app's private data so adb can pull it before a wipe and push it back after.
+        action(menu, "Back up settings", () -> {
+            Files.write(backupFile().toPath(), new JSONObject(prefs.getAll()).toString(2).getBytes(StandardCharsets.UTF_8));
+            Toast.makeText(this, "Saved to " + backupFile(), Toast.LENGTH_LONG).show();
+        });
+        action(menu, "Restore settings", this::restore);
+
+        // --- one app's menu, hidden until OK is held on a card ---
+        appMenu = new LinearLayout(this);
+        appMenu.setOrientation(LinearLayout.VERTICAL);
+        appMenu.setPadding(dp(8), dp(8), dp(8), dp(8));
+        appMenu.setBackground(rounded(0xF2141418, 14));
+        appMenu.setVisibility(View.GONE);
+        root.addView(appMenu, new FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         setContentView(root);
-        getWindow().setBackgroundDrawable(backdrop);
+        backdrop = new Backdrop(getWindow(), handler);
         // Back closes the menu. Otherwise it has nowhere to go from home; without this callback it closes
         // the screen and Android recreates it.
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                () -> { if (menu.getVisibility() == View.VISIBLE) setMenuOpen(false); });
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+            if (appMenu.getVisibility() == View.VISIBLE) closeAppMenu();
+            else if (menu.getVisibility() == View.VISIBLE) setMenuOpen(false);
+        });
     }
 
     @Override
@@ -237,6 +270,7 @@ public class HomeActivity extends Activity {
         changes.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
         registerReceiver(batteryChanged, changes, RECEIVER_EXPORTED); // exported: the sender is the Bluetooth app
         setMenuOpen(false);
+        closeAppMenu();
         (row.getChildCount() > 0 ? row.getChildAt(0) : gear).requestFocus();
         // Photos change only while home is showing, and no more often than the interval. Never in the first
         // seconds: a download, decode and fade would compete with the return-to-home animation.
@@ -249,13 +283,40 @@ public class HomeActivity extends Activity {
         List<ResolveInfo> apps = query(pm, Intent.CATEGORY_LEANBACK_LAUNCHER);
         // Settings lives in the gear menu, not among the apps (this ROM's Settings is in both lists).
         apps.removeIf(a -> settings.stream().anyMatch(s -> s.activityInfo.name.equals(a.activityInfo.name)));
+        // Apps the user installed that have no TV entry (made for phones) are listed by their ordinary one.
+        // System apps without a TV entry are left out: they are parts of Android not meant to be opened on a TV.
+        Set<String> listed = new HashSet<>();
+        for (ResolveInfo a : apps) listed.add(a.activityInfo.packageName);
+        for (ResolveInfo a : query(pm, Intent.CATEGORY_LAUNCHER))
+            if ((a.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) == 0
+                    && listed.add(a.activityInfo.packageName)) apps.add(a);
+
+        // Favourites of apps that are gone are forgotten, or "Move left" would swap places with nothing.
+        List<String> favourites = list(FAVOURITES), hidden = list(HIDDEN);
+        Set<String> present = new HashSet<>();
+        for (ResolveInfo a : apps) present.add(key(a));
+        if (favourites.retainAll(present)) prefs.edit().putString(FAVOURITES, String.join("\n", favourites)).apply();
+        if (chosen(SHOW_HIDDEN, 2) == 0) apps.removeIf(a -> hidden.contains(key(a)));
+
+        // Order: favourites as arranged, then most recently used, never-used ones alphabetical, shown hidden
+        // ones last. Each sort is stable, so the later ones keep the earlier order among equals.
+        // Android's own record of use (needs PACKAGE_USAGE_STATS), so apps opened by a remote button count too.
+        Map<String, UsageStats> used = getSystemService(UsageStatsManager.class)
+                .queryAndAggregateUsageStats(0, System.currentTimeMillis());
         apps.sort(Comparator.comparing(r -> r.loadLabel(pm).toString(), String.CASE_INSENSITIVE_ORDER));
-        // Most recently opened first. The sort is stable, so never-opened apps stay alphabetical.
-        apps.sort(Comparator.comparingLong(a -> -prefs.getLong(key(a), 0)));
+        apps.sort(Comparator.comparingLong(a -> {
+            UsageStats u = used.get(a.activityInfo.packageName);
+            return u == null ? 0 : -u.getLastTimeUsed();
+        }));
+        apps.sort(Comparator.comparingInt(a -> {
+            int place = favourites.indexOf(key(a));
+            return place < 0 ? favourites.size() : place;
+        }));
+        apps.sort(Comparator.comparing(a -> hidden.contains(key(a))));
 
         // shortcut: a card is rebuilt only when its app or the outline choice changes; an app update with a new
         // banner or label shows after the launcher restarts. Listen for package changes if that gets annoying.
-        String style = chosen(OUTLINE_COLOR, COLORS.length) + ":" + chosen(OUTLINE_WIDTH, WIDTHS.length) + " ";
+        String style = style();
         Map<String, View> old = cards;
         cards = new HashMap<>();
         row.removeAllViews();
@@ -280,6 +341,63 @@ public class HomeActivity extends Activity {
         super.onPause();
         handler.removeCallbacks(nextPhoto);
         unregisterReceiver(batteryChanged);
+    }
+
+    /** A round button in the top bar, this many dp from the right edge. Focused: dark icon on a white disc. */
+    private ImageView iconButton(FrameLayout root, int icon, String says, int fromRight) {
+        ImageView button = new ImageView(this);
+        button.setId(View.generateViewId());
+        button.setImageResource(icon);
+        button.setContentDescription(says); // the icon alone says nothing to a screen reader
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setFocusable(true);
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(Color.WHITE);
+        button.setOnFocusChangeListener((v, focused) -> {
+            button.setBackground(focused ? disc : null);
+            button.setColorFilter(focused ? Color.BLACK : Color.WHITE);
+        });
+        FrameLayout.LayoutParams spot = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END);
+        spot.setMargins(0, dp(27), dp(fromRight), 0);
+        root.addView(button, spot);
+        return button;
+    }
+
+    /** The clock with a line for the weather under it (child 1). Shared with the screensaver. */
+    static LinearLayout clockAndWeather(Context context) {
+        TextClock clock = new TextClock(context);
+        clock.setFormat12Hour("h:mm");
+        clock.setFormat24Hour("H:mm");
+        clock.setTextColor(Color.WHITE);
+        clock.setTextSize(40);
+        clock.setTypeface(LIGHT);
+        TextView weather = new TextView(context);
+        weather.setTextColor(WHITE_70);
+        weather.setTextSize(16);
+        LinearLayout corner = new LinearLayout(context);
+        corner.setOrientation(LinearLayout.VERTICAL);
+        corner.addView(clock);
+        corner.addView(weather);
+        return corner;
+    }
+
+    /** The part of a card's cache key that changes with the outline choices. */
+    private String style() {
+        return chosen(OUTLINE_COLOR, COLORS.length) + ":" + chosen(OUTLINE_WIDTH, WIDTHS.length) + " ";
+    }
+
+    /** A list of card keys kept in prefs, one per line. */
+    private List<String> list(String pref) {
+        String lines = prefs.getString(pref, "");
+        return lines.isEmpty() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(lines.split("\n")));
+    }
+
+    /** Adds the card to the list, or takes it off if it is on it. */
+    private void toggle(String pref, String card) {
+        List<String> list = list(pref);
+        if (!list.remove(card)) list.add(card);
+        prefs.edit().putString(pref, String.join("\n", list)).apply();
     }
 
     private static List<ResolveInfo> query(PackageManager pm, String category) {
@@ -333,16 +451,112 @@ public class HomeActivity extends Activity {
             image.animate().alpha(focused ? 1 : 0.6f).setDuration(180);
             float scale = focused ? 1.15f : 1;
             card.animate().scaleX(scale).scaleY(scale).setDuration(180);
-            if (focused) title.setText(name);
+            if (focused) title.setText(list(HIDDEN).contains(key(app)) ? name + "  \u00b7  hidden" : name);
         });
-        card.setOnClickListener(v -> {
-            // A counter, not the clock: this device's clock is wrong until it syncs after each boot.
-            long count = prefs.getLong(LAUNCH_COUNT, 0) + 1;
-            prefs.edit().putLong(LAUNCH_COUNT, count).putLong(key(app), count).apply();
+        card.setOnClickListener(v ->
             open(new Intent(Intent.ACTION_MAIN).setClassName(app.activityInfo.packageName, app.activityInfo.name)
-                    .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), name);
+                    .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), name));
+        card.setOnLongClickListener(v -> {
+            openAppMenu(app, name);
+            return true;
         });
         return card;
+    }
+
+    private void openAppMenu(ResolveInfo app, CharSequence name) {
+        String card = appMenuKey = key(app), pkg = app.activityInfo.packageName;
+        Uri uri = Uri.parse("package:" + pkg);
+        appMenu.removeAllViews();
+        TextView head = menuItem(name.toString()); // says whose menu this is; not a row to press
+        head.setFocusable(false);
+        head.setTextColor(Color.WHITE);
+        appMenu.addView(head);
+        boolean favourite = list(FAVOURITES).contains(card);
+        appItem(favourite ? "Remove from favourites" : "Add to favourites", false, () -> toggle(FAVOURITES, card));
+        if (favourite) {
+            appItem("Move left", true, () -> moveFavourite(card, -1));
+            appItem("Move right", true, () -> moveFavourite(card, 1));
+        }
+        appItem(list(HIDDEN).contains(card) ? "Unhide" : "Hide", false, () -> toggle(HIDDEN, card));
+        for (int i = 0; i < KeyReceiver.KEYS.length; i++) {
+            String pref = KeyReceiver.PREF + i;
+            appItem(KeyReceiver.opens(prefs, i, card) ? KeyReceiver.NAMES[i] + " button opens this"
+                    : "Open with the " + KeyReceiver.NAMES[i] + " button", false,
+                    () -> prefs.edit().putString(pref, card).apply());
+        }
+        appItem("App info", false, () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri), "app info"));
+        appItem("Force stop", false, () -> getSystemService(ActivityManager.class).forceStopPackage(pkg));
+        if ((app.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) == 0)
+            appItem("Uninstall", false, () -> open(new Intent(Intent.ACTION_DELETE, uri), "the uninstaller"));
+        // While it is open neither the cards nor the gear can take focus, so the D-pad stays inside it.
+        row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        gear.setFocusable(false);
+        dream.setFocusable(false);
+        appMenu.setVisibility(View.VISIBLE);
+        appMenu.getChildAt(1).requestFocus();
+    }
+
+    /** A row of the app menu. Afterwards the cards are redrawn; the menu closes unless the row is one to press repeatedly. */
+    private void appItem(String label, boolean stay, Task task) {
+        action(appMenu, label, () -> {
+            task.run();
+            showApps();
+            if (!stay) closeAppMenu();
+        });
+    }
+
+    private void closeAppMenu() {
+        if (appMenu.getVisibility() != View.VISIBLE) return;
+        appMenu.setVisibility(View.GONE);
+        row.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        gear.setFocusable(true);
+        dream.setFocusable(true);
+        View card = cards.get(style() + appMenuKey); // null if it was just hidden
+        (card != null ? card : row.getChildCount() > 0 ? row.getChildAt(0) : gear).requestFocus();
+    }
+
+    private void moveFavourite(String card, int by) {
+        List<String> favourites = list(FAVOURITES);
+        int from = favourites.indexOf(card), to = from + by;
+        if (from < 0 || to < 0 || to >= favourites.size()) return;
+        Collections.swap(favourites, from, to);
+        prefs.edit().putString(FAVOURITES, String.join("\n", favourites)).apply();
+    }
+
+    /** A menu row that runs the task when pressed. A failure is a message, never a home-screen crash loop. */
+    private TextView action(LinearLayout into, String label, Task task) {
+        TextView item = menuItem(label);
+        item.setOnClickListener(v -> {
+            try {
+                task.run();
+            } catch (Exception e) {
+                Toast.makeText(this, "Failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+        into.addView(item);
+        return item;
+    }
+
+    private String sleepLabel() {
+        long left = sleepAt - SystemClock.elapsedRealtime();
+        if (left <= 0) sleepChoice = 0;
+        return "Sleep timer  \u00b7  " + (left <= 0 ? "Off" : (left + 59_999) / 60_000 + " min");
+    }
+
+    private File backupFile() {
+        return new File(getExternalFilesDir(null), "sabrina-home.json");
+    }
+
+    private void restore() throws Exception {
+        JSONObject saved = new JSONObject(new String(Files.readAllBytes(backupFile().toPath()), StandardCharsets.UTF_8));
+        SharedPreferences.Editor edit = prefs.edit().clear();
+        for (String k : (Iterable<String>) saved::keys) {
+            Object value = saved.get(k);
+            if (value instanceof Integer) edit.putInt(k, (Integer) value);
+            else edit.putString(k, value.toString());
+        }
+        edit.apply();
+        recreate(); // every row of the menu shows its restored choice
     }
 
     private TextView menuItem(String label) {
@@ -378,8 +592,12 @@ public class HomeActivity extends Activity {
 
     /** Hands the chosen power mode to SabrinaPower: this app is not allowed to set the property itself. */
     private void sendPowerMode() {
-        sendBroadcast(new Intent().setClassName("org.sabrina.power", "org.sabrina.power.PowerReceiver")
-                .putExtra("mode", POWER_NAMES[chosen(POWER_MODE, POWER_NAMES.length)].toLowerCase()));
+        sendBroadcast(power().putExtra("mode", POWER_NAMES[chosen(POWER_MODE, POWER_NAMES.length)].toLowerCase()));
+    }
+
+    /** A message for SabrinaPower, which does what only the system may: power mode, sleep, start the screensaver. */
+    private static Intent power() {
+        return new Intent().setClassName("org.sabrina.power", "org.sabrina.power.PowerReceiver");
     }
 
     private int chosen(String key, int count) {
@@ -397,7 +615,11 @@ public class HomeActivity extends Activity {
     private void setMenuOpen(boolean open) {
         // While the menu is open the cards can't take focus, so the D-pad stays inside the menu and the gear.
         row.setDescendantFocusability(open ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        dream.setFocusable(!open);
         if (open && menu.getChildCount() > 0) {
+            sleepItem.setText(sleepLabel());
+            restartItem.setTag(null);
+            restartItem.setText("Restart");
             menu.setAlpha(0);
             menu.setTranslationY(-dp(8));
             menu.setVisibility(View.VISIBLE);
@@ -424,31 +646,7 @@ public class HomeActivity extends Activity {
         // report is kept for half an hour.
         if (lastPhoto - weatherAt >= WEATHER_INTERVAL_MS) loadWeather();
         showBatteries();
-        new Thread(() -> {
-            Bitmap photo = null;
-            try (InputStream in = fetch(PHOTO_URL)) {
-                BitmapFactory.Options mutable = new BitmapFactory.Options();
-                mutable.inMutable = true;
-                Bitmap soft = BitmapFactory.decodeStream(in, null, mutable);
-                if (soft != null) {
-                    // Darker at the top and bottom than in the middle: keeps the bar and title readable over
-                    // any photo. Drawn into the photo once, not blended over the whole screen every frame.
-                    Drawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                            new int[] {0xB3000000, 0x40000000, 0x99000000});
-                    shade.setBounds(0, 0, soft.getWidth(), soft.getHeight());
-                    shade.draw(new Canvas(soft));
-                    // Pixels in GPU memory only, uploaded on this thread instead of during the first fade frame.
-                    Bitmap gpu = soft.copy(Bitmap.Config.HARDWARE, false);
-                    photo = gpu != null ? gpu : soft;
-                    if (gpu != null) soft.recycle();
-                }
-            } catch (IOException e) {
-                // Offline or the site is down: photo stays null, try again next round.
-            }
-            // No photo: pure black, so an OLED screen stays fully dark.
-            Drawable next = photo != null ? new BitmapDrawable(getResources(), photo) : new ColorDrawable(Color.BLACK);
-            runOnUiThread(() -> show(next));
-        }).start();
+        new Thread(backdrop::next).start();
     }
 
     /**
@@ -499,39 +697,25 @@ public class HomeActivity extends Activity {
 
     private void loadWeather() {
         new Thread(() -> {
-            try (InputStream in = fetch(WEATHER_URL)) {
-                String[] parts = new String(in.readAllBytes(), StandardCharsets.UTF_8).trim().split("\\|");
-                if (parts.length != 3) return; // an error page, not a report
-                // "Pasadena, California, US|+55°F|Clear" -> "55°F  ·  Clear  ·  Pasadena"
-                String text = parts[1].replace("+", "") + "  ·  " + parts[2] + "  ·  " + parts[0].split(",")[0];
-                runOnUiThread(() -> {
-                    weather.setText(text);
-                    weatherAt = SystemClock.uptimeMillis();
-                });
-            } catch (IOException e) {
-                // Offline or the site is down: keep the last report; the next tick tries again.
-            }
+            String text = weatherReport();
+            // No report: keep the last one; the next tick tries again.
+            if (text != null) runOnUiThread(() -> {
+                weather.setText(text);
+                weatherAt = SystemClock.uptimeMillis();
+            });
         }).start();
     }
 
-    private static InputStream fetch(String url) throws IOException {
-        URLConnection connection = new URL(url).openConnection();
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(10_000);
-        return connection.getInputStream();
-    }
-
-    private void show(Drawable next) {
-        Drawable old = backdrop;
-        TransitionDrawable fade = new TransitionDrawable(new Drawable[] {old, next});
-        getWindow().setBackgroundDrawable(fade);
-        fade.startTransition(1500);
-        backdrop = next;
-        // A finished fade still draws and holds both photos (8 MB each): once it is over, keep only the new one.
-        handler.postDelayed(() -> {
-            if (backdrop == next) getWindow().setBackgroundDrawable(next);
-            if (old instanceof BitmapDrawable) ((BitmapDrawable) old).getBitmap().recycle();
-        }, 1600);
+    /** "55°F  ·  Clear  ·  Pasadena", or null when offline or the site is down. Waits on the network. */
+    static String weatherReport() {
+        try (InputStream in = Backdrop.fetch(WEATHER_URL)) {
+            String[] parts = new String(in.readAllBytes(), StandardCharsets.UTF_8).trim().split("\\|");
+            if (parts.length != 3) return null; // an error page, not a report
+            // "Pasadena, California, US|+55°F|Clear" -> "55°F  ·  Clear  ·  Pasadena"
+            return parts[1].replace("+", "") + "  ·  " + parts[2] + "  ·  " + parts[0].split(",")[0];
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private GradientDrawable rounded(int color, int radiusDp) {

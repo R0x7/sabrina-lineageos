@@ -1,7 +1,7 @@
 diff -ruN -x proprietary -x SabrinaHome a/device/google/sabrina16/Android.bp b/device/google/sabrina16/Android.bp
 --- a/device/google/sabrina16/Android.bp
 +++ b/device/google/sabrina16/Android.bp
-@@ -24,6 +24,8 @@
+@@ -24,9 +24,21 @@
          "TVRecommendationsNoGMS", "Catapult", "TvSampleLeanbackLauncher",
          // Optional Google diagnostic-report uploader; core GMS remains installed.
          "GoogleFeedback",
@@ -10,20 +10,35 @@ diff -ruN -x proprietary -x SabrinaHome a/device/google/sabrina16/Android.bp b/d
      ],
  }
  
++// Stock Gboard for TV, in place of the AOSP Leanback keyboard. Same handling as the launcher above.
++android_app_import {
++    name: "SabrinaGboard",
++    apk: "proprietary/LatinIMEGoogleTvPrebuilt.apk",
++    preprocessed: true,
++    product_specific: true,
++    dex_preopt: { enabled: false },
++    overrides: ["LeanbackIME"],
++}
++
+ // Restore the stock device's actual FCM-4 description. Never falsely advertise
+ // a newer vendor level or skip VINTF checking to make an incompatible ROM pass.
+ prebuilt_etc {
 diff -ruN -x proprietary -x SabrinaHome a/device/google/sabrina16/lineage_gsi_sabrina16.mk b/device/google/sabrina16/lineage_gsi_sabrina16.mk
 --- a/device/google/sabrina16/lineage_gsi_sabrina16.mk
 +++ b/device/google/sabrina16/lineage_gsi_sabrina16.mk
-@@ -24,7 +24,8 @@
+@@ -24,7 +24,10 @@
  
  PRODUCT_SOONG_NAMESPACES += device/google/sabrina16
  SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/google/sabrina16/sepolicy/system_ext/private
 -PRODUCT_PACKAGES += SabrinaGoogleTVLauncher SabrinaLegacyFrameworkMatrix4
 +# Own home screen (source: launcher/ in the project folder). Put SabrinaGoogleTVLauncher back here to return to Google TV home.
 +PRODUCT_PACKAGES += SabrinaHome SabrinaPower SabrinaLegacyFrameworkMatrix4
++# Keyboard: stock Gboard for TV (voice typing, suggestions) replaces LeanbackIME.
++PRODUCT_PACKAGES += SabrinaGboard
  PRODUCT_PACKAGES += SabrinaFrameworkExtensionMatrix
  
  PRODUCT_COPY_FILES += \
-@@ -64,3 +65,29 @@
+@@ -64,3 +67,29 @@
  
  # Battery level of remotes and accessories.
  PRODUCT_PRODUCT_PROPERTIES += bluetooth.profile.bas.client.enabled=true

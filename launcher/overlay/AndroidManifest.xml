@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Values of Android's own ("android") that this ROM changes: res/xml/global_keys.xml, res/values/config.xml. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.sabrina.overlay">
+
+    <application android:hasCode="false" />
+
+    <!-- Priority above the build's other overlays of "android" that carry the same two values:
+         TvFrameworkOverlay (0) the key list, MindTheGapps' ATVOverlay (1337) the screensaver. -->
+    <overlay
+        android:targetPackage="android"
+        android:priority="2000"
+        android:isStatic="true" />
+</manifest>

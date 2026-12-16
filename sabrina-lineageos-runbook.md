@@ -631,6 +631,61 @@ moving back to it; system dialogs blur what is behind them (GPU cost only while 
 
 ---
 
+## Phase 13 — Home screen round two, remote buttons, screensaver, Gboard (2026-12-15)
+Started from a survey of other devices and launchers: `reports/Android TV feature gap analysis.md`.
+- **Launcher (`launcher/src/.../HomeActivity.java`):**
+  - Apps the user installed that have only a `LAUNCHER` entry get a card. System apps without a TV entry do not.
+  - Hold OK on a card: Add to/Remove from favourites, Move left/right (favourites only), Hide/Unhide, "Open with
+    the YouTube/Netflix button", App info, Force stop, Uninstall (not for system apps).
+  - Order: favourites as arranged, then `UsageStatsManager` last-used time, then by name. The launcher's own
+    launch counter is gone (its old entries stay in prefs, unused).
+  - Gear menu, now in a `ScrollView` (17 rows): Sleep timer (Off/30/60/90/120 min), Restart (two presses),
+    "Hidden apps · Hidden/Shown", Back up settings, Restore settings. Backup file:
+    `/sdcard/Android/data/org.sabrina.home/files/sabrina-home.json` (pull it with adb before a wipe, push it back
+    after, then "Restore settings").
+  - New privileged permissions, allowlisted in `launcher/privapp-permissions-sabrinahome.xml`
+    (→ `/product/etc/permissions/`): `PACKAGE_USAGE_STATS`, `FORCE_STOP_PACKAGES`, `REBOOT`,
+    `START_ACTIVITIES_FROM_BACKGROUND`. This ROM has `ro.control_privapp_permissions=enforce`: a privileged
+    permission in the manifest that is missing from that file stops the boot. Compare the two before every flash.
+- **Remote buttons (`KeyReceiver.java`, `launcher/overlay/res/xml/global_keys.xml`):** the stock key layout
+  (`/odm/usr/keylayout/Vendor_18d1_Product_9450.kl`, read from `~/sabrina-stock/partitions/odm.img`) sends
+  YouTube as `BUTTON_3` and Netflix as `BUTTON_4`, both wake keys. `SabrinaHomeOverlay` (a static overlay of
+  `android`) routes both to `org.sabrina.home/.KeyReceiver`, which opens the app chosen in the card menu, or
+  `com.google.android.youtube.tv` / `com.netflix.ninja` when none is chosen.
+- **Screensaver (`Screensaver.java`, `Backdrop.java`):** a `DreamService` with the home screen's photos, clock and
+  weather; the clock changes corner with each photo. The button beside the gear asks `SabrinaPower` to call
+  `DreamManager.startDream()` (SystemUI's `Somnambulator` activity does not exist on this build). Selected on the
+  device with `settings put secure screensaver_components org.sabrina.home/org.sabrina.home.Screensaver`; a wipe
+  clears that.
+- **`SabrinaPower`:** besides the power mode it now starts the screensaver and runs the sleep timer (an exact
+  wake-up alarm, then `goToSleep`). Its receiver now requires the sender to hold `REBOOT`.
+- **Gboard:** `SabrinaGboard` = `proprietary/LatinIMEGoogleTvPrebuilt.apk` (stock, already in the tree) with
+  `overrides: ["LeanbackIME"]`; in `tree-patches/device_google_sabrina16.patch`.
+- Built 22:31 (3 min 45 s), assembled, **flashed with `update` (no wipe) ~22:40**, log
+  `~/sabrina-images/update-launcher2-20261215.log`, 0 FAILED, still unlocked. Set: super `a223bae3…ecb74714`,
+  boot unchanged, vbmeta `0fd747be…103b10df`. The set it replaced is kept at
+  `~/sabrina-images/rom-battery-icon-20261215/` (checksums verified).
+- **Seen on the device after a normal boot (simulated remote keys over adb, screenshots):** `boot_completed=1`,
+  `flash.locked=0`, Enforcing, `release-keys`, crash log empty, all four permissions `granted=true`,
+  `xml/global_keys` resolved from `SabrinaHomeOverlay`. Card menu opens. Play Store assigned to the YouTube
+  button: the button opened it from inside Settings and again when the press woke the device from sleep.
+  Screensaver button starts `org.sabrina.home/.Screensaver`; photo, clock and weather show; a key ends it.
+  Sleep timer: 30 min sets `ELAPSED_WAKEUP … tag=*walarm*:sleep` for `org.sabrina.power`, cycling to Off removes
+  it; the `sleep` action sent by hand puts the device to sleep. Force stop killed the Play Store process.
+  Back up wrote the file; Restore read back an edited copy. Gboard is the default keyboard and typed "qw" with
+  suggestions in TV Settings' add-network screen. Power mode still applied at boot (`balanced`). Return to the
+  home screen from Settings (`am start -W`, hot): 76, 88, 82 ms, so the usage-stats query costs nothing visible.
+  158 denial lines in the first 6 minutes, none naming the keyboard, the launcher or `SabrinaPower` (45 are the
+  adb shell's own screenshots); not compared rule by rule with the earlier enforcing list.
+- **Not seen:** any of it with the real remote; a sideloaded app (none installed); Move left/right and Hide;
+  Uninstall; the sleep timer running its full 30 minutes; the screensaver starting by itself after the idle
+  time; the buttons' defaults (neither YouTube nor Netflix is installed since the 2026-12-14 wipe).
+- **Open:** `config_dreamsDefaultComponent` in `SabrinaHomeOverlay` did not win in the flashed build: priority
+  999 sorted below MindTheGapps' `ATVOverlay` (1337). Source now says 2000, **not built or flashed**; it only
+  matters after a wipe. Voice: a simulated Assistant press opens Katniss's voice plate and opens the audio
+  input, but there is no Google account on the device and the remote's microphone needs a real press to test.
+  The Input button could be routed the same way as YouTube and Netflix; not done.
+
 ## Phase 12 — Lineage recovery (2026-12-15)
 **Why:** stock recovery is still on the device and its Factory data reset erases `env` (the unlock). Recipe is
 upstream's `scripts/pipeline/prepare_recovery_menu.py`, redone as `images/07-recovery.sh`.
