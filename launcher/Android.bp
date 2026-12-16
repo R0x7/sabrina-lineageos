@@ -17,3 +17,13 @@ android_app {
         "TvProvision", "LineageSetupWizard",
     ],
 }
+
+// Sets the power-mode property for the home screen's gear menu (see power/AndroidManifest.xml).
+android_app {
+    name: "SabrinaPower",
+    srcs: ["power/src/**/*.java"],
+    manifest: "power/AndroidManifest.xml",
+    platform_apis: true, // android.os.SystemProperties
+    certificate: "platform",
+    system_ext_specific: true, // product apps may not use platform APIs
+}

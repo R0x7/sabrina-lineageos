@@ -65,7 +65,10 @@ public class HomeActivity extends Activity {
     private static final String OUTLINE_WIDTH = "#outlineWidth";
     private static final String[] WIDTH_NAMES = {"Thin", "Medium", "Thick", "Off"};
     private static final int[] WIDTHS = {2, 3, 5, 0}; // dp, of the focused card's ring
-    private static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
+    // CPU behaviour, chosen in the gear menu; lower-cased these are the values images/sabrina-perf.rc acts on.
+    private static final String POWER_MODE = "#powerMode";
+    private static final String[] POWER_NAMES = {"Balanced", "High", "Low"};
+    private static final Typeface LIGHT =Typeface.create("sans-serif-light", Typeface.NORMAL);
     // The gear menu: label, then a Settings action or a "package/class" page of this ROM's TV Settings.
     // All checked to open on this build. Deliberately no shortcut to Storage: that page holds factory reset.
     private static final String[][] MENU = {
@@ -73,7 +76,7 @@ public class HomeActivity extends Activity {
         {"Display & Sound", "android.settings.SOUND_SETTINGS"},
         {"Apps", "android.settings.MANAGE_APPLICATIONS_SETTINGS"},
         {"Pair remote or accessory", "com.google.android.intent.action.CONNECT_INPUT"},
-        {"Screensaver", "com.android.tv.settings/.device.display.daydream.DaydreamActivity"},
+        {"Screensaver & sleep", "com.android.tv.settings/.device.display.daydream.DaydreamActivity"},
         {"Date & Time", "android.settings.DATE_SETTINGS"},
         {"Accessibility", "android.settings.ACCESSIBILITY_SETTINGS"},
         {"All settings", "android.settings.SETTINGS"},
@@ -182,6 +185,8 @@ public class HomeActivity extends Activity {
         addMenuLine();
         menu.addView(choice("Outline colour", OUTLINE_COLOR, COLOR_NAMES));
         menu.addView(choice("Outline width", OUTLINE_WIDTH, WIDTH_NAMES));
+        menu.addView(choice("Power mode", POWER_MODE, POWER_NAMES));
+        sendPowerMode(); // the property does not survive a reboot; the choice kept in prefs does
 
         setContentView(root);
         getWindow().setBackgroundDrawable(backdrop);
@@ -327,8 +332,15 @@ public class HomeActivity extends Activity {
             prefs.edit().putInt(key, next).apply();
             item.setText(what + "  \u00b7  " + names[next]);
             showApps(); // the cards behind the menu show the new outline straight away
+            sendPowerMode();
         });
         return item;
+    }
+
+    /** Hands the chosen power mode to SabrinaPower: this app is not allowed to set the property itself. */
+    private void sendPowerMode() {
+        sendBroadcast(new Intent().setClassName("org.sabrina.power", "org.sabrina.power.PowerReceiver")
+                .putExtra("mode", POWER_NAMES[chosen(POWER_MODE, POWER_NAMES.length)].toLowerCase()));
     }
 
     private int chosen(String key, int count) {

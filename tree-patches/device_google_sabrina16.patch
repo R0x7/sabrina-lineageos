@@ -1,0 +1,64 @@
+diff -ruN -x proprietary -x SabrinaHome a/device/google/sabrina16/Android.bp b/device/google/sabrina16/Android.bp
+--- a/device/google/sabrina16/Android.bp
++++ b/device/google/sabrina16/Android.bp
+@@ -24,6 +24,8 @@
+         "TVRecommendationsNoGMS", "Catapult", "TvSampleLeanbackLauncher",
+         // Optional Google diagnostic-report uploader; core GMS remains installed.
+         "GoogleFeedback",
++        // With three setup wizards Android recognises none and SetupWraith loses NETWORK_SETUP_WIZARD.
++        "TvProvision", "LineageSetupWizard",
+     ],
+ }
+ 
+diff -ruN -x proprietary -x SabrinaHome a/device/google/sabrina16/lineage_gsi_sabrina16.mk b/device/google/sabrina16/lineage_gsi_sabrina16.mk
+--- a/device/google/sabrina16/lineage_gsi_sabrina16.mk
++++ b/device/google/sabrina16/lineage_gsi_sabrina16.mk
+@@ -24,7 +24,8 @@
+ 
+ PRODUCT_SOONG_NAMESPACES += device/google/sabrina16
+ SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/google/sabrina16/sepolicy/system_ext/private
+-PRODUCT_PACKAGES += SabrinaGoogleTVLauncher SabrinaLegacyFrameworkMatrix4
++# Own home screen (source: launcher/ in the project folder). Put SabrinaGoogleTVLauncher back here to return to Google TV home.
++PRODUCT_PACKAGES += SabrinaHome SabrinaPower SabrinaLegacyFrameworkMatrix4
+ PRODUCT_PACKAGES += SabrinaFrameworkExtensionMatrix
+ 
+ PRODUCT_COPY_FILES += \
+@@ -64,3 +65,29 @@
+ 
+ # Battery level of remotes and accessories.
+ PRODUCT_PRODUCT_PROPERTIES += bluetooth.profile.bas.client.enabled=true
++
++# The remote reconnects to a fixed address; with a rotating private address it stops answering after a while.
++PRODUCT_PRODUCT_PROPERTIES += bluetooth.core.gap.le.privacy.enabled=false
++
++# --- Speed ---
++# Stock vendor/build.prop says cortex-a9; the SoC is 4x Cortex-A55. Product loads after vendor and wins.
++PRODUCT_PRODUCT_PROPERTIES += dalvik.vm.isa.arm.variant=cortex-a55
++PRODUCT_PRODUCT_PROPERTIES += ro.bionic.cpu_variant=cortex-a55
++# Stock vendor says quicken (= verify): code shared between apps (GMS modules, WebView) was never compiled.
++PRODUCT_PRODUCT_PROPERTIES += pm.dexopt.shared=speed
++# Stock values from product/etc/build.prop, lost with the stock product partition.
++PRODUCT_PRODUCT_PROPERTIES += debug.sf.enable_gl_backpressure=0
++PRODUCT_PRODUCT_PROPERTIES += ro.lmk.thrashing_limit=30
++# Compile all of system_server, not only the methods in AOSP generic profile (+40 MB of image).
++PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
++# Stock framework value: start the keyboard process only for text fields.
++PRODUCT_PACKAGES += TvLowRamOverlay
++# Framework resource values for this device (cached-process cap).
++PRODUCT_PACKAGE_OVERLAYS += device/google/sabrina16/overlay
++
++# Own signing keys: copies of ~/.android-certs/release/ (never in any repo). Without this line every app is
++# signed with the public test-keys. The vendor/lineage-priv/ path is what makes the build say release-keys.
++PRODUCT_DEFAULT_DEV_CERTIFICATE := vendor/lineage-priv/keys/releasekey
++# The Bluetooth app is signed with keys/bluetooth, but the SELinux policy takes its Bluetooth cert from AOSP's
++# test-key folder unless told otherwise. Mismatch = Bluetooth cannot start (no remote). Flashed that once, 2026-12-14.
++PRODUCT_MAINLINE_BLUETOOTH_SEPOLICY_DEV_CERTIFICATES := vendor/lineage-priv/keys
+diff -ruN -x proprietary -x SabrinaHome a/device/google/sabrina16/overlay/frameworks/base/core/res/res/values/config.xml b/device/google/sabrina16/overlay/frameworks/base/core/res/res/values/config.xml
+--- a/device/google/sabrina16/overlay/frameworks/base/core/res/res/values/config.xml
++++ b/device/google/sabrina16/overlay/frameworks/base/core/res/res/values/config.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <!-- Stock sabrina value (AOSP 16 default: 1024). Fewer idle processes holding RAM and swap on a 2 GB box. -->
++    <integer name="config_customizedMaxCachedProcesses">32</integer>
++</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Runs as system (needs the platform key) so it may set a system property. No screen of its own. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.sabrina.power"
+    android:sharedUserId="android.uid.system">
+
+    <application android:label="Power mode">
+        <!-- shortcut: any app may send a mode (the receiver accepts only the three known ones);
+             guard with a signature permission if a mode ever does more than change CPU speed. -->
+        <receiver android:name=".PowerReceiver" android:exported="true" />
+    </application>
+</manifest>

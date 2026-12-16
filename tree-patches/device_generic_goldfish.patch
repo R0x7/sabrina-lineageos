@@ -1,0 +1,12 @@
+diff --git a/device/generic/goldfish/product/bluetooth.prop b/device/generic/goldfish/product/bluetooth.prop
+index 95900b89..fde86dd9 100644
+--- a/device/generic/goldfish/product/bluetooth.prop
++++ b/device/generic/goldfish/product/bluetooth.prop
+@@ -17,7 +17,6 @@ bluetooth.device.class_of_device=90,2,12
+ # Disable LeAudio related profile as there is no support for it
+ bluetooth.profile.bap.broadcast.assist.enabled=false
+ bluetooth.profile.bap.unicast.client.enabled=false
+-bluetooth.profile.bas.client.enabled=false
+ bluetooth.profile.ccp.server.enabled=false
+ bluetooth.profile.hap.client.enabled=false
+ bluetooth.profile.csip.set_coordinator.enabled=false
