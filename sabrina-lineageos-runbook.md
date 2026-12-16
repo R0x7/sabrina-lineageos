@@ -583,7 +583,11 @@ What changed:
   Built 18:51, checks as for any key change (six signers, SabrinaPower = platform cert, rc in `vendor.img`),
   **flashed with `update` (no wipe) 19:00**, log `~/sabrina-images/update-power-20261215.log`, 0 FAILED, still
   unlocked. Set: super `b79c3a69…8ac5050`, boot unchanged, vbmeta `00b65de4…c89c8d`.
-  **NOT yet tested on the device** (after the flash Windows showed the Chromecast as "Unknown USB Device").
+  **Tested on the device 2026-12-15 19:10, normal boot, SELinux enforcing:** `setprop` by hand and the menu row
+  (simulated remote keys) both give High → `performance`; Low → `schedutil`, min 100000, rate 10000; Balanced →
+  `schedutil`, min 1500000, rate 2000. Low chosen, rebooted: Low again after boot. Left on Balanced.
+  Not measured: temperature or speed per mode. After the flash Windows showed the Chromecast as "Unknown USB
+  Device" until the cable was replugged.
 - **Runtime settings (lost on a wipe — re-apply after any `fastboot -w`):**
   `adb shell settings put global window_animation_scale 0.5` and `... transition_animation_scale 0.5`
   (app open/close fades 400 ms → 200 ms; undo with 1.0).
