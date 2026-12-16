@@ -4,6 +4,8 @@
 
     <!-- For the rotating background photos. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- For the battery levels of connected Bluetooth devices, beside the gear. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- Lets the home screen see the apps it lists (package visibility, Android 11+). -->
     <queries>

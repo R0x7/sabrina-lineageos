@@ -3,7 +3,7 @@
 android_app {
     name: "SabrinaHome",
     srcs: ["src/**/*.java"],
-    sdk_version: "current",
+    sdk_version: "system_current", // BluetoothDevice.getBatteryLevel() is a system API
     product_specific: true,
     // Only privileged apps keep an intent-filter priority above 0 (see AndroidManifest.xml).
     // It requests no privileged permissions, so no allowlist file is needed.

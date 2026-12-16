@@ -1,8 +1,15 @@
 package org.sabrina.home;
 
+import android.Manifest;
 import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -12,6 +19,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -45,7 +53,8 @@ import java.util.Map;
 
 /**
  * The home screen. Middle: one row of app cards, most recently opened first, with the focused app's name
- * underneath. Top right: a gear that drops down the settings menu, and the clock. Behind: a rotating photo.
+ * underneath. Top right: a gear that drops down the settings menu, with a battery icon for each connected
+ * Bluetooth device beside it. Top left: the clock and weather. Behind: a rotating photo.
  */
 public class HomeActivity extends Activity {
     // Each request returns a different random photo. The device contacts this outside site while home is showing.
@@ -68,6 +77,9 @@ public class HomeActivity extends Activity {
     // CPU behaviour, chosen in the gear menu; lower-cased these are the values images/sabrina-perf.rc acts on.
     private static final String POWER_MODE = "#powerMode";
     private static final String[] POWER_NAMES = {"Balanced", "High", "Low"};
+    // Whether each battery icon beside the gear is followed by the device's name and percentage.
+    private static final String BATTERY_TEXT = "#batteryText";
+    private static final String[] ON_OFF = {"Off", "On"};
     private static final Typeface LIGHT =Typeface.create("sans-serif-light", Typeface.NORMAL);
     // The gear menu: label, then a Settings action or a "package/class" page of this ROM's TV Settings.
     // All checked to open on this build. Deliberately no shortcut to Storage: that page holds factory reset.
@@ -87,6 +99,14 @@ public class HomeActivity extends Activity {
     private TextView title;     // name of the focused card
     private ImageView gear;     // opens the settings menu
     private LinearLayout menu;  // the drop-down under the gear
+    private LinearLayout batteries; // left of the gear: one icon per connected Bluetooth device
+    // The remote sleeps and reconnects on a key press: redraw the moment a level arrives or a device leaves.
+    private final BroadcastReceiver batteryChanged = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            showBatteries();
+        }
+    };
     // Card key -> number of the launch that last opened it (higher = more recent).
     // shortcut: only launches from this screen count; use UsageStatsManager (privileged) to also see apps opened by voice or cast
     // The outline choices made in the gear menu are kept here too, under the OUTLINE_* keys.
@@ -145,6 +165,16 @@ public class HomeActivity extends Activity {
         gearSpot.setMargins(0, dp(27), dp(48), 0);
         root.addView(gear, gearSpot);
 
+        // --- left of the gear: a battery icon for each connected Bluetooth device ---
+        batteries = new LinearLayout(this);
+        FrameLayout.LayoutParams batterySpot = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.TOP | Gravity.END);
+        batterySpot.setMargins(0, dp(27), dp(48 + 40 + 12), 0);
+        root.addView(batteries, batterySpot);
+        // Reading the levels needs "Nearby devices". Android asks once, the first time home starts.
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT}, 0);
+
         // --- top left: clock with the weather under it ---
         TextClock clock = new TextClock(this);
         clock.setFormat12Hour("h:mm");
@@ -186,6 +216,7 @@ public class HomeActivity extends Activity {
         menu.addView(choice("Outline colour", OUTLINE_COLOR, COLOR_NAMES));
         menu.addView(choice("Outline width", OUTLINE_WIDTH, WIDTH_NAMES));
         menu.addView(choice("Power mode", POWER_MODE, POWER_NAMES));
+        menu.addView(choice("Battery text", BATTERY_TEXT, ON_OFF));
         sendPowerMode(); // the property does not survive a reboot; the choice kept in prefs does
 
         setContentView(root);
@@ -201,6 +232,10 @@ public class HomeActivity extends Activity {
         super.onResume();
         // Re-read on every return home: picks up installed and removed apps without a package receiver.
         showApps();
+        showBatteries();
+        IntentFilter changes = new IntentFilter(BluetoothDevice.ACTION_BATTERY_LEVEL_CHANGED);
+        changes.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        registerReceiver(batteryChanged, changes, RECEIVER_EXPORTED); // exported: the sender is the Bluetooth app
         setMenuOpen(false);
         (row.getChildCount() > 0 ? row.getChildAt(0) : gear).requestFocus();
         // Photos change only while home is showing, and no more often than the interval. Never in the first
@@ -244,6 +279,7 @@ public class HomeActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(nextPhoto);
+        unregisterReceiver(batteryChanged);
     }
 
     private static List<ResolveInfo> query(PackageManager pm, String category) {
@@ -314,7 +350,9 @@ public class HomeActivity extends Activity {
         item.setText(label);
         item.setTextSize(15);
         item.setTextColor(WHITE_70);
-        item.setPadding(dp(16), dp(8), dp(16), dp(8));
+        // shortcut: at 6 dp the menu's 12 rows end 33 dp above the bottom of a 1080p screen (at 8 dp the last row
+        // was cut off); put the menu in a ScrollView before adding more rows
+        item.setPadding(dp(16), dp(6), dp(16), dp(6));
         item.setFocusable(true);
         Drawable highlight = rounded(0x33FFFFFF, 8);
         item.setOnFocusChangeListener((v, focused) -> {
@@ -333,6 +371,7 @@ public class HomeActivity extends Activity {
             item.setText(what + "  \u00b7  " + names[next]);
             showApps(); // the cards behind the menu show the new outline straight away
             sendPowerMode();
+            showBatteries();
         });
         return item;
     }
@@ -384,6 +423,7 @@ public class HomeActivity extends Activity {
         // The weather rides on this once-a-minute tick: a failed request is retried a minute later, a good
         // report is kept for half an hour.
         if (lastPhoto - weatherAt >= WEATHER_INTERVAL_MS) loadWeather();
+        showBatteries();
         new Thread(() -> {
             Bitmap photo = null;
             try (InputStream in = fetch(PHOTO_URL)) {
@@ -409,6 +449,52 @@ public class HomeActivity extends Activity {
             Drawable next = photo != null ? new BitmapDrawable(getResources(), photo) : new ColorDrawable(Color.BLACK);
             runOnUiThread(() -> show(next));
         }).start();
+    }
+
+    /**
+     * A battery icon for each paired Bluetooth device that is connected and reports a level. With "Battery text"
+     * on in the gear menu, its name and percentage follow the icon: "Chromecast Remote 85%".
+     */
+    private void showBatteries() {
+        batteries.removeAllViews();
+        boolean named = chosen(BATTERY_TEXT, ON_OFF.length) == 1;
+        try {
+            BluetoothAdapter bluetooth = getSystemService(BluetoothManager.class).getAdapter();
+            if (bluetooth != null) for (BluetoothDevice device : bluetooth.getBondedDevices()) {
+                int level = device.getBatteryLevel(); // negative: not connected, or it reports none
+                if (level < 0) continue;
+                String label = device.getAlias() + " " + level + "%";
+                TextView item = new TextView(this);
+                item.setTextColor(WHITE_70);
+                item.setTextSize(16);
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setCompoundDrawablesRelative(batteryIcon(level), null, null, null);
+                item.setContentDescription(label); // the icon alone says nothing to a screen reader
+                if (named) {
+                    item.setCompoundDrawablePadding(dp(8));
+                    item.setText(label);
+                }
+                LinearLayout.LayoutParams spot = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                spot.setMarginStart(dp(16));
+                batteries.addView(item, spot);
+            }
+        } catch (RuntimeException e) {
+            // "Nearby devices" not allowed: show nothing. A crash here would be a home-screen crash loop.
+        }
+    }
+
+    /** 30 x 14 dp: an outline with a nub on the right, filled from the left up to the level. Red at 15 % and under. */
+    private Drawable batteryIcon(int level) {
+        ClipDrawable fill = new ClipDrawable(rounded(level <= 15 ? 0xFFFF5252 : Color.WHITE, 1),
+                Gravity.START, ClipDrawable.HORIZONTAL);
+        fill.setLevel(level * 100); // ClipDrawable counts to 10,000
+        LayerDrawable icon = new LayerDrawable(new Drawable[] {ring(2, WHITE_70, 4), fill, rounded(WHITE_70, 1)});
+        icon.setLayerInset(0, 0, 0, dp(2), 0);              // outline: everything but the nub's 2 dp
+        icon.setLayerInset(1, dp(3), dp(3), dp(5), dp(3));  // fill: 1 dp clear of the outline
+        icon.setLayerInset(2, dp(28), dp(4), 0, dp(4));     // nub
+        icon.setBounds(0, 0, dp(30), dp(14));
+        return icon;
     }
 
     private void loadWeather() {

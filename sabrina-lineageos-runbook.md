@@ -588,6 +588,34 @@ What changed:
   `schedutil`, min 1500000, rate 2000. Low chosen, rebooted: Low again after boot. Left on Balanced.
   Not measured: temperature or speed per mode. After the flash Windows showed the Chromecast as "Unknown USB
   Device" until the cable was replugged.
+- **Battery levels beside the gear (2026-12-15):** text left of the gear, one entry per paired Bluetooth device
+  that is connected and reports a level, e.g. "Chromecast Remote 100%". Read with
+  `BluetoothDevice.getBatteryLevel()` (a system API, so `sdk_version: "system_current"`) on return home and on
+  the once-a-minute tick. Needs `BLUETOOTH_CONNECT` ("Nearby devices"); the launcher asks once on first start.
+  **Flashed with `update` (no wipe) ~21:35**, log `~/sabrina-images/update-battery-20261215.log`, 0 FAILED, still
+  unlocked. Set: super `3e6c0194…a24f2041`, boot unchanged, vbmeta `6044cf26…02a4d12e`.
+  Seen on the device after a normal boot: `boot_completed=1`, `flash.locked=0`, `release-keys`, Enforcing, crash
+  log empty, permission `granted=true` (`USER_SET`), screenshot shows "Chromecast Remote 100%". Only the remote
+  was paired; a second device and a level other than 100 % were not seen.
+  The power-mode set it replaced is kept at `~/sabrina-images/rom-power-20261215/` (checksums verified; same
+  keys, so `SET=~/sabrina-images/rom-power-20261215 bash images/05-flash.sh update --authorized`, no wipe).
+  **Changed to an icon the same evening (user's request):** a battery outline per device, filled to the level,
+  red at 15 % and under; the name and percentage follow it only with the new gear-menu row "Battery text · On"
+  (default Off). **Flashed with `update` ~21:45**, log `~/sabrina-images/update-battery-icon-20261215.log`,
+  0 FAILED, still unlocked; super `457f126c…01ab5e28`, vbmeta `d390aa22…c972c0b0`. After the boot:
+  `boot_completed=1`, `flash.locked=0`, Enforcing, crash log empty. **The icon has NOT been seen**: the remote
+  was asleep (`LE:N`) after the reboot, so nothing is drawn, as intended. **Defect in that build:** the 12th menu
+  row ("Battery text") is cut off at the bottom of the screen (menu 30 px too tall).
+  **Fix built 21:53, flashed with `update` ~22:00** (log `~/sabrina-images/update-battery-icon-fix-20261215.log`,
+  0 FAILED, still unlocked; super `85b5ac84…f6c34cbd`, vbmeta `2183964c…6552a44a`; this is `rom/` and what is on
+  the device): menu row padding 8 → 6 dp (all rows fit, 33 dp to spare), and the icons redraw on
+  `ACTION_BATTERY_LEVEL_CHANGED` / `ACTION_ACL_DISCONNECTED` while home is showing, so the icon appears when the
+  remote reconnects instead of up to a minute later.
+  **Seen on the device after a normal boot:** `boot_completed=1`, `flash.locked=0`, `release-keys`, Enforcing,
+  crash log empty; screenshots show the battery icon (full, remote at 100 %) left of the gear and all 12 menu
+  rows on screen, the last one "Battery text · Off". NOT seen: "Battery text · On" with the icon, a partly
+  filled or red icon, a second device, and whether the icon came from the broadcast or the ordinary refresh.
+  The remote was in use at the TV during this check, so no more simulated keys were sent.
 - **Runtime settings (lost on a wipe — re-apply after any `fastboot -w`):**
   `adb shell settings put global window_animation_scale 0.5` and `... transition_animation_scale 0.5`
   (app open/close fades 400 ms → 200 ms; undo with 1.0).
