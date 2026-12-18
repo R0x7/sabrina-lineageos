@@ -1,6 +1,8 @@
 package org.sabrina.home;
 
 import android.Manifest;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.usage.UsageStats;
@@ -23,6 +25,8 @@ import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,9 +34,11 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -62,8 +68,8 @@ import java.util.Set;
 
 /**
  * The home screen. Middle: one row of app cards, favourites first and then most recently used, with the focused
- * app's name underneath; holding OK on a card opens that app's menu. Top right: a gear that drops down the settings menu, with a battery icon for each connected
- * Bluetooth device beside it. Top left: the clock and weather. Behind: a rotating photo.
+ * app's name underneath; holding OK on a card opens that app's menu. Top right: a gear that opens the quick
+ * settings panel down the right edge, with a battery icon for each connected Bluetooth device beside it. Top left: the clock and weather. Behind: a rotating photo.
  */
 public class HomeActivity extends Activity {
     static final long PHOTO_INTERVAL_MS = 60_000;
@@ -81,11 +87,13 @@ public class HomeActivity extends Activity {
     private static long sleepAt;    // SystemClock.elapsedRealtime() the sleep timer set here goes off; 0 = none
     private static int sleepChoice; // index into SLEEP_MINUTES of the last choice
     private static final int WHITE_70 = 0xB3FFFFFF;
+    private static final int INK = 0xFF202124; // text and icon of a focused tile
+    // A tile is a disc this many dp across; focused, it grows by GROWN into a pill. Four to a row: three discs
+    // and one pill, with 8 dp between, are exactly the panel's 376 dp.
+    private static final int TILE = 52, GROWN = 136;
+    private static final ArgbEvaluator BLEND = new ArgbEvaluator();
     private static final int GLOW = 8; // dp of glow around the focused card
-    // Card outline, chosen in the gear menu. The first entry of each list is the default.
-    private static final String OUTLINE_COLOR = "#outlineColor";
-    private static final String[] COLOR_NAMES = {"White", "Blue", "Purple", "Red", "Green", "Gold"};
-    private static final int[] COLORS = {0xFFFFFF, 0x4FA3FF, 0xB388FF, 0xFF5252, 0x69F0AE, 0xFFD740};
+    // Card outline, chosen in the gear menu. The first entry is the default.
     private static final String OUTLINE_WIDTH = "#outlineWidth";
     private static final String[] WIDTH_NAMES = {"Thin", "Medium", "Thick", "Off"};
     private static final int[] WIDTHS = {2, 3, 5, 0}; // dp, of the focused card's ring
@@ -96,29 +104,17 @@ public class HomeActivity extends Activity {
     private static final String BATTERY_TEXT = "#batteryText";
     private static final String[] ON_OFF = {"Off", "On"};
     private static final Typeface LIGHT =Typeface.create("sans-serif-light", Typeface.NORMAL);
-    // The gear menu: label, then a Settings action or a "package/class" page of this ROM's TV Settings.
-    // All checked to open on this build. Deliberately no shortcut to Storage: that page holds factory reset.
-    private static final String[][] MENU = {
-        {"Network & Internet", "android.settings.WIFI_SETTINGS"},
-        {"Display & Sound", "android.settings.SOUND_SETTINGS"},
-        {"Apps", "android.settings.MANAGE_APPLICATIONS_SETTINGS"},
-        {"Pair remote or accessory", "com.google.android.intent.action.CONNECT_INPUT"},
-        {"Screensaver & sleep", "com.android.tv.settings/.device.display.daydream.DaydreamActivity"},
-        {"Date & Time", "android.settings.DATE_SETTINGS"},
-        {"Accessibility", "android.settings.ACCESSIBILITY_SETTINGS"},
-        {null}, // a dividing line
-        {"All settings", "android.settings.SETTINGS"},
-    };
-
     private interface Task { void run() throws Exception; }
 
     private LinearLayout row;   // the app cards
     private Map<String, View> cards = new HashMap<>(); // built cards by outline choice + app, reused on every return home
     private TextView title;     // name of the focused card
-    private ImageView gear;     // opens the settings menu
+    private ImageView gear;     // opens the quick settings panel
     private ImageView dream;    // left of the gear: starts the screensaver
-    private LinearLayout menu;  // the drop-down under the gear
-    private TextView sleepItem, restartItem; // rows of it whose text changes
+    private ScrollView panel;   // quick settings, down the right edge
+    private LinearLayout menu;  // what it holds: a heading, tiles four to a row, then plain rows
+    private LinearLayout tileRow; // the row of tiles being filled
+    private TextView sleepItem, restartItem, wifiItem, bluetoothItem; // second lines of tiles, which change
     private LinearLayout appMenu; // one app's menu, opened by holding OK on its card
     private String appMenuKey;    // that card's key
     private LinearLayout batteries; // left of the gear: one icon per connected Bluetooth device
@@ -170,7 +166,7 @@ public class HomeActivity extends Activity {
 
         // --- top right: the gear ---
         gear = iconButton(root, R.drawable.ic_settings, "Settings", 48);
-        gear.setOnClickListener(v -> setMenuOpen(menu.getVisibility() != View.VISIBLE));
+        gear.setOnClickListener(v -> setMenuOpen(true));
         // Starts whichever screensaver is chosen in Settings. Only the system may; SabrinaPower does it.
         dream = iconButton(root, R.drawable.ic_screensaver, "Start screensaver", 48 + 40 + 8);
         dream.setOnClickListener(v -> sendBroadcast(power().putExtra("dream", true)));
@@ -193,28 +189,48 @@ public class HomeActivity extends Activity {
         cornerSpot.setMargins(dp(48), dp(18), 0, 0);
         root.addView(corner, cornerSpot);
 
-        // --- the drop-down, hidden until the gear is pressed ---
+        // --- quick settings, hidden until the gear is pressed ---
         menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setPadding(dp(8), dp(8), dp(8), dp(8));
-        menu.setBackground(rounded(0xE6141418, 14));
-        menu.setVisibility(View.GONE);
-        FrameLayout.LayoutParams menuSpot = new FrameLayout.LayoutParams(
-                dp(260), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        menuSpot.setMargins(0, dp(27 + 40 + 8), dp(48), dp(27));
-        ScrollView menuScroll = new ScrollView(this); // the menu is taller than a 1080p screen
-        menuScroll.setFocusable(false); // or the empty box takes focus while the menu is hidden
-        menuScroll.addView(menu);
-        root.addView(menuScroll, menuSpot);
-        for (String[] entry : MENU) {
-            if (entry[0] == null) { addMenuLine(); continue; }
-            Intent intent = entry[1].contains("/")
-                    ? new Intent().setComponent(ComponentName.unflattenFromString(entry[1])) : new Intent(entry[1]);
-            TextView item = menuItem(entry[0]);
-            item.setOnClickListener(v -> open(intent, entry[0]));
-            menu.addView(item);
-        }
-        sleepItem = action(menu, "", () -> {
+        menu.setPadding(dp(12), dp(16), dp(12), dp(16));
+        panel = new ScrollView(this); // taller than a 1080p screen
+        panel.setBackground(rounded(0xFF202124, 24)); // opaque: the top bar is under it
+        panel.setClipToOutline(true); // rows scroll out of sight under the rounded corners
+        panel.setVisibility(View.GONE);
+        panel.addView(menu);
+        FrameLayout.LayoutParams panelSpot = new FrameLayout.LayoutParams(
+                dp(400), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+        panelSpot.setMargins(0, dp(12), dp(12), dp(12));
+        root.addView(panel, panelSpot);
+
+        // Heading: the date (the clock stays in view on the left), and a gear for the whole of Settings.
+        TextClock date = new TextClock(this);
+        date.setFormat12Hour("EEE, MMM d");
+        date.setFormat24Hour("EEE, MMM d");
+        date.setTextColor(Color.WHITE);
+        date.setTextSize(20);
+        date.setTypeface(LIGHT);
+        ImageView all = iconButton(R.drawable.ic_settings, "All settings");
+        all.setOnClickListener(guarded(page("All settings", "android.settings.SETTINGS")));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(8), 0, dp(4), dp(12));
+        head.addView(date, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(all, dp(40), dp(40));
+        menu.addView(head);
+
+        // Tiles. A page is a Settings action or a "package/class" page of this ROM's TV Settings; all checked
+        // to open on this build. Deliberately no shortcut to Storage: that page holds factory reset.
+        tile(R.drawable.ic_screensaver, "Screensaver", "Start now",
+                () -> sendBroadcast(power().putExtra("dream", true)));
+        wifiItem = tile(R.drawable.ic_wifi, "Wi-Fi", "", page("Wi-Fi", "android.settings.WIFI_SETTINGS"));
+        tile(R.drawable.ic_accessibility, "Accessibility", null,
+                page("Accessibility", "android.settings.ACCESSIBILITY_SETTINGS"));
+        bluetoothItem = tile(R.drawable.ic_bluetooth, "Bluetooth", "",
+                page("pairing", "com.google.android.intent.action.CONNECT_INPUT"));
+        tile(R.drawable.ic_tv, "Display & Sound", null, page("Display & Sound", "android.settings.SOUND_SETTINGS"));
+        tile(R.drawable.ic_apps, "Apps", null, page("Apps", "android.settings.MANAGE_APPLICATIONS_SETTINGS"));
+        sleepItem = tile(R.drawable.ic_timer, "Sleep timer", "", () -> {
             sleepLabel(); // a timer that has run out counts as Off, so the next press is 30 minutes again
             sleepChoice = (sleepChoice + 1) % SLEEP_MINUTES.length;
             int minutes = SLEEP_MINUTES[sleepChoice];
@@ -222,13 +238,16 @@ public class HomeActivity extends Activity {
             sendBroadcast(power().putExtra("sleepIn", minutes));
             sleepItem.setText(sleepLabel());
         });
-        restartItem = action(menu, "", () -> { // two presses: it sits one row away from the sleep timer
+        // Two presses: it sits beside the sleep timer.
+        restartItem = tile(R.drawable.ic_restart, "Restart", "", () -> {
             if (restartItem.getTag() != null) getSystemService(PowerManager.class).reboot(null);
             restartItem.setTag(true);
-            restartItem.setText("Restart  \u00b7  press again");
+            restartItem.setText("Press again");
         });
+        action(menu, "Screensaver & sleep", page("Screensaver & sleep",
+                "com.android.tv.settings/.device.display.daydream.DaydreamActivity"));
+        action(menu, "Date & Time", page("Date & Time", "android.settings.DATE_SETTINGS"));
         addMenuLine();
-        menu.addView(choice("Outline colour", OUTLINE_COLOR, COLOR_NAMES));
         menu.addView(choice("Outline width", OUTLINE_WIDTH, WIDTH_NAMES));
         menu.addView(choice("Power mode", POWER_MODE, POWER_NAMES));
         menu.addView(choice("Battery text", BATTERY_TEXT, ON_OFF));
@@ -256,7 +275,7 @@ public class HomeActivity extends Activity {
         // the screen and Android recreates it.
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
             if (appMenu.getVisibility() == View.VISIBLE) closeAppMenu();
-            else if (menu.getVisibility() == View.VISIBLE) setMenuOpen(false);
+            else if (panel.getVisibility() == View.VISIBLE) setMenuOpen(false);
         });
     }
 
@@ -333,6 +352,7 @@ public class HomeActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) { // Home pressed while already on home
         super.onNewIntent(intent);
+        closeAppMenu();
         setMenuOpen(false);
     }
 
@@ -343,8 +363,17 @@ public class HomeActivity extends Activity {
         unregisterReceiver(batteryChanged);
     }
 
-    /** A round button in the top bar, this many dp from the right edge. Focused: dark icon on a white disc. */
+    /** A round button in the top bar, this many dp from the right edge. */
     private ImageView iconButton(FrameLayout root, int icon, String says, int fromRight) {
+        ImageView button = iconButton(icon, says);
+        FrameLayout.LayoutParams spot = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END);
+        spot.setMargins(0, dp(27), dp(fromRight), 0);
+        root.addView(button, spot);
+        return button;
+    }
+
+    /** A round button. Focused: dark icon on a white disc. */
+    private ImageView iconButton(int icon, String says) {
         ImageView button = new ImageView(this);
         button.setId(View.generateViewId());
         button.setImageResource(icon);
@@ -358,10 +387,84 @@ public class HomeActivity extends Activity {
             button.setBackground(focused ? disc : null);
             button.setColorFilter(focused ? Color.BLACK : Color.WHITE);
         });
-        FrameLayout.LayoutParams spot = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END);
-        spot.setMargins(0, dp(27), dp(fromRight), 0);
-        root.addView(button, spot);
         return button;
+    }
+
+    /**
+     * A tile of the panel, four to a row: a disc with an icon. Focused, it grows sideways into a light pill with
+     * its name and a second line (null for none), and its neighbours slide over. Returns the second line, for
+     * tiles where it changes.
+     */
+    private TextView tile(int icon, String title, String second, Task task) {
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setScaleType(ImageView.ScaleType.CENTER);
+        TextView name = new TextView(this), state = new TextView(this);
+        name.setText(title);
+        name.setTextSize(14);
+        name.setTextColor(INK);
+        name.setSingleLine();
+        state.setText(second);
+        state.setTextSize(12);
+        state.setTextColor(0xB3202124);
+        state.setSingleLine();
+        state.setEllipsize(TextUtils.TruncateAt.END);
+        if (second == null) state.setVisibility(View.GONE);
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        text.addView(name);
+        text.addView(state);
+        text.setAlpha(0);
+        GradientDrawable plate = rounded(0x1FFFFFFF, TILE / 2);
+        LinearLayout tile = new LinearLayout(this);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setBackground(plate);
+        tile.setClipToOutline(true); // the text is laid out at full width and uncovered as the pill grows
+        tile.addView(image, dp(TILE), dp(TILE));
+        tile.addView(text, dp(GROWN - 14), ViewGroup.LayoutParams.WRAP_CONTENT);
+        tile.setFocusable(true);
+        tile.setOnClickListener(guarded(task));
+        if (tileRow == null || tileRow.getChildCount() == 4) {
+            tileRow = new LinearLayout(this);
+            tileRow.setGravity(Gravity.CENTER_HORIZONTAL);
+            menu.addView(tileRow);
+        }
+        LinearLayout.LayoutParams spot = new LinearLayout.LayoutParams(dp(TILE), dp(TILE));
+        spot.setMargins(dp(4), dp(4), dp(4), dp(4));
+        tileRow.addView(tile, spot);
+
+        // One number, 0 (disc) to 1 (pill), drives width, colours and the text fading in.
+        ValueAnimator grow = new ValueAnimator();
+        grow.setDuration(220);
+        grow.setInterpolator(new DecelerateInterpolator(1.5f));
+        grow.addUpdateListener(a -> {
+            float t = (float) a.getAnimatedValue();
+            spot.width = dp(TILE) + Math.round(t * dp(GROWN));
+            tile.setLayoutParams(spot);
+            plate.setColor((int) BLEND.evaluate(t, 0x1FFFFFFF, 0xFFE8EAED));
+            image.setColorFilter((int) BLEND.evaluate(t, Color.WHITE, INK));
+            text.setAlpha(t);
+        });
+        tile.setOnFocusChangeListener((v, focused) -> {
+            grow.setFloatValues(text.getAlpha(), focused ? 1 : 0); // from wherever a run in progress has got to
+            grow.start();
+        });
+        return state;
+    }
+
+    /** Opens a Settings action, or a "package/class" page. */
+    private Task page(String name, String target) {
+        Intent intent = target.contains("/")
+                ? new Intent().setComponent(ComponentName.unflattenFromString(target)) : new Intent(target);
+        return () -> open(intent, name);
+    }
+
+    /** "Connected", "Ethernet" or "Not connected". Not the network's name: Android gives that only with location. */
+    private String network() {
+        ConnectivityManager net = getSystemService(ConnectivityManager.class);
+        NetworkCapabilities caps = net.getNetworkCapabilities(net.getActiveNetwork());
+        if (caps == null) return "Not connected";
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? "Ethernet" : "Connected";
     }
 
     /** The clock with a line for the weather under it (child 1). Shared with the screensaver. */
@@ -382,9 +485,9 @@ public class HomeActivity extends Activity {
         return corner;
     }
 
-    /** The part of a card's cache key that changes with the outline choices. */
+    /** The part of a card's cache key that changes with the outline choice. */
     private String style() {
-        return chosen(OUTLINE_COLOR, COLORS.length) + ":" + chosen(OUTLINE_WIDTH, WIDTHS.length) + " ";
+        return chosen(OUTLINE_WIDTH, WIDTHS.length) + " ";
     }
 
     /** A list of card keys kept in prefs, one per line. */
@@ -410,7 +513,7 @@ public class HomeActivity extends Activity {
 
     /**
      * A rounded 16:9 card with a faint outline. The focused one grows, brightens, gets a ring with a glow
-     * around it, and names itself in the title. Outline colour and width come from the gear menu.
+     * around it, and names itself in the title. The outline's width comes from the gear menu.
      */
     private View card(ResolveInfo app, PackageManager pm) {
         // shortcut: images load on the UI thread, fine for tens of apps; load in the background if home opens slowly
@@ -423,7 +526,7 @@ public class HomeActivity extends Activity {
         image.setBackground(rounded(0x33FFFFFF, 14));
         image.setClipToOutline(true); // rounds the banner's corners to the plate's
         image.setAlpha(0.6f);
-        int color = COLORS[chosen(OUTLINE_COLOR, COLORS.length)]; // RGB; alpha is added per use
+        int color = 0xFFFFFF; // RGB; alpha is added per use
         int width = WIDTHS[chosen(OUTLINE_WIDTH, WIDTHS.length)];
         boolean outlined = width > 0; // "Off": no outline, ring or glow; the focused card still grows and brightens
         Drawable outline = outlined ? ring(1, 0x66000000 | color, 14) : null;
@@ -523,24 +626,29 @@ public class HomeActivity extends Activity {
         prefs.edit().putString(FAVOURITES, String.join("\n", favourites)).apply();
     }
 
-    /** A menu row that runs the task when pressed. A failure is a message, never a home-screen crash loop. */
+    /** A menu row that runs the task when pressed. */
     private TextView action(LinearLayout into, String label, Task task) {
         TextView item = menuItem(label);
-        item.setOnClickListener(v -> {
+        item.setOnClickListener(guarded(task));
+        into.addView(item);
+        return item;
+    }
+
+    /** Runs the task on a press. A failure is a message, never a home-screen crash loop. */
+    private View.OnClickListener guarded(Task task) {
+        return v -> {
             try {
                 task.run();
             } catch (Exception e) {
                 Toast.makeText(this, "Failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
-        });
-        into.addView(item);
-        return item;
+        };
     }
 
     private String sleepLabel() {
         long left = sleepAt - SystemClock.elapsedRealtime();
         if (left <= 0) sleepChoice = 0;
-        return "Sleep timer  \u00b7  " + (left <= 0 ? "Off" : (left + 59_999) / 60_000 + " min");
+        return left <= 0 ? "Off" : (left + 59_999) / 60_000 + " min";
     }
 
     private File backupFile() {
@@ -564,9 +672,7 @@ public class HomeActivity extends Activity {
         item.setText(label);
         item.setTextSize(15);
         item.setTextColor(WHITE_70);
-        // shortcut: at 6 dp the menu's 12 rows end 33 dp above the bottom of a 1080p screen (at 8 dp the last row
-        // was cut off); put the menu in a ScrollView before adding more rows
-        item.setPadding(dp(16), dp(6), dp(16), dp(6));
+        item.setPadding(dp(16), dp(8), dp(16), dp(8));
         item.setFocusable(true);
         Drawable highlight = rounded(0x33FFFFFF, 8);
         item.setOnFocusChangeListener((v, focused) -> {
@@ -613,21 +719,24 @@ public class HomeActivity extends Activity {
     }
 
     private void setMenuOpen(boolean open) {
-        // While the menu is open the cards can't take focus, so the D-pad stays inside the menu and the gear.
+        // While the panel is open nothing outside it can take focus, so the D-pad stays inside it.
         row.setDescendantFocusability(open ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        gear.setFocusable(!open);
         dream.setFocusable(!open);
-        if (open && menu.getChildCount() > 0) {
+        if (open) {
+            wifiItem.setText(network());
             sleepItem.setText(sleepLabel());
             restartItem.setTag(null);
-            restartItem.setText("Restart");
-            menu.setAlpha(0);
-            menu.setTranslationY(-dp(8));
-            menu.setVisibility(View.VISIBLE);
-            menu.animate().alpha(1).translationY(0).setDuration(150);
-            menu.getChildAt(0).requestFocus();
-        } else if (menu.getVisibility() == View.VISIBLE) {
+            restartItem.setText("Press twice");
+            panel.scrollTo(0, 0);
+            panel.setAlpha(0);
+            panel.setTranslationX(dp(40));
+            panel.setVisibility(View.VISIBLE);
+            panel.animate().alpha(1).translationX(0).setDuration(200);
+            menu.getChildAt(1).requestFocus(); // the first tile
+        } else if (panel.getVisibility() == View.VISIBLE) {
             gear.requestFocus(); // before hiding, so focus doesn't jump to a card
-            menu.setVisibility(View.GONE);
+            panel.setVisibility(View.GONE);
         }
     }
 
@@ -656,12 +765,14 @@ public class HomeActivity extends Activity {
     private void showBatteries() {
         batteries.removeAllViews();
         boolean named = chosen(BATTERY_TEXT, ON_OFF.length) == 1;
+        bluetoothItem.setText("Pair accessory"); // unless something is connected
         try {
             BluetoothAdapter bluetooth = getSystemService(BluetoothManager.class).getAdapter();
             if (bluetooth != null) for (BluetoothDevice device : bluetooth.getBondedDevices()) {
                 int level = device.getBatteryLevel(); // negative: not connected, or it reports none
                 if (level < 0) continue;
                 String label = device.getAlias() + " " + level + "%";
+                bluetoothItem.setText(level + "%  \u00b7  " + device.getAlias()); // the level survives a cut-off name
                 TextView item = new TextView(this);
                 item.setTextColor(WHITE_70);
                 item.setTextSize(16);

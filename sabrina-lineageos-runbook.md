@@ -686,6 +686,23 @@ Started from a survey of other devices and launchers: `reports/Android TV featur
   input, but there is no Google account on the device and the remote's microphone needs a real press to test.
   The Input button could be routed the same way as YouTube and Netflix; not done.
 
+## Phase 14 — Quick settings panel (2026-12-16)
+- The gear's drop-down (cut off at the bottom of the screen) is now a full-height panel on the right, after Google
+  TV's dashboard: date and an All-settings gear on top; round icon tiles four to a row, the focused one growing into a labelled pill (Screensaver, Wi-Fi, Accessibility,
+  Bluetooth, Display & Sound, Apps, Sleep timer, Restart); then the plain rows. "Outline colour" is gone (the ring
+  is white). New normal permission `ACCESS_NETWORK_STATE` (Wi-Fi tile says Connected / Ethernet / Not connected;
+  the network's name needs location, not asked for).
+- **NOT FLASHED. On the device as an update in `/data`**, over the flashed launcher: built alone with
+  `TARGETS=SabrinaHome ~/sabrina-build.sh` (signed with the release key, so it installs over the system copy), sent
+  with `bench/adbtcp.ps1 -Service 'exec:cmd package install -r -S <bytes>' -InFile SabrinaHome.apk`.
+  Both copies are versionCode 36, and Android keeps a `/data` update unless the system copy is newer: **after the
+  next flash run `pm uninstall-system-updates org.sabrina.home`**, or the flashed launcher is not the one that
+  runs. The same command now returns to the flashed (old) launcher.
+- Seen over adb (simulated keys, screenshots): panel opens on the first tile, Up reaches its gear, Back closes;
+  Wi-Fi tile opened `NetworkActivity`; sleep timer set and cancelled its alarm; Restart's first press says
+  "Press again" (second not given); moving focus across the tiles: 150 frames, 7 late, 99th percentile 23 ms; all five privileged permissions still `granted=true`; crash log empty.
+  Not seen: the real remote; Ethernet; nothing paired.
+
 ## Phase 12 — Lineage recovery (2026-12-15)
 **Why:** stock recovery is still on the device and its Factory data reset erases `env` (the unlock). Recipe is
 upstream's `scripts/pipeline/prepare_recovery_menu.py`, redone as `images/07-recovery.sh`.
